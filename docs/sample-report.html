@@ -1,0 +1,1138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Revenant Report — http://127.0.0.1:34771/</title>
+<style>
+:root {
+  --bg: #070b14;
+  --bg-2: #0d1424;
+  --panel: rgba(17, 25, 43, 0.86);
+  --panel-solid: #11192b;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #e8eef8;
+  --muted: #9aa7b8;
+  --critical: #ff4d5e;
+  --high: #ff8a3d;
+  --medium: #ffd166;
+  --low: #4da3ff;
+  --info: #9aa7b8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --fail: #fb7185;
+  --accent: #6ee7ff;
+  --accent-2: #7c5cff;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--sans);
+  color: var(--text);
+  background:
+    radial-gradient(1100px 600px at 12% -8%, rgba(124, 92, 255, 0.22), transparent 60%),
+    radial-gradient(900px 520px at 92% 2%, rgba(110, 231, 255, 0.16), transparent 58%),
+    linear-gradient(160deg, var(--bg) 0%, var(--bg-2) 48%, #080d18 100%);
+  background-attachment: fixed;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+code, pre { font-family: var(--mono); }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.page { max-width: 1180px; margin: 0 auto; padding: 32px 22px 56px; }
+.hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 30px 30px 26px;
+  background:
+    linear-gradient(135deg, rgba(124, 92, 255, 0.15), rgba(110, 231, 255, 0.07) 45%, rgba(17, 25, 43, 0.82)),
+    var(--panel);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.35);
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(110, 231, 255, 0.35), transparent 35%);
+  height: 2px;
+}
+.brand-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.logo-mark { width: 42px; height: 42px; flex: 0 0 auto; filter: drop-shadow(0 0 12px rgba(110, 231, 255, 0.25)); }
+.wordmark { font-size: 1.25rem; font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; }
+.wordmark span {
+  background: linear-gradient(90deg, var(--accent), #b9a7ff 60%, #fff);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.brand-tag { margin-left: auto; font-size: 0.75rem; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.hero h1 { margin: 22px 0 8px; font-size: clamp(1.7rem, 3vw, 2.4rem); line-height: 1.15; letter-spacing: -0.02em; }
+.target-line {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  font-family: var(--mono); font-size: 0.95rem; color: #bfe9ff;
+  background: rgba(110, 231, 255, 0.08); border: 1px solid rgba(110, 231, 255, 0.22);
+  padding: 6px 12px; border-radius: 999px; overflow-wrap: anywhere;
+}
+.meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+.meta-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+  border: 1px solid var(--border); border-radius: 999px; background: rgba(7, 11, 20, 0.45);
+  font-size: 0.82rem; color: var(--muted);
+}
+.meta-pill strong { color: var(--text); font-weight: 600; }
+.status-pill { font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.74rem; }
+.status-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.status-pill.status-completed { color: var(--ok); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.1); }
+.status-pill.status-failed { color: var(--fail); border-color: rgba(251, 113, 133, 0.35); background: rgba(251, 113, 133, 0.1); }
+.status-pill.status-other { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.1); }
+.hero-summary { margin: 16px 0 0; color: #c4d0e2; max-width: 860px; }
+.report-section { margin-top: 30px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.section-head h2 { margin: 0; font-size: 1.2rem; letter-spacing: -0.01em; }
+.section-count { color: var(--muted); font-size: 0.82rem; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.85fr); gap: 18px; }
+.panel {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
+  padding: 20px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.22);
+}
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stat-card {
+  position: relative; overflow: hidden; padding: 14px 14px 13px; border-radius: 14px;
+  border: 1px solid var(--border); background: rgba(7, 11, 20, 0.42);
+}
+.stat-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--stat-color, var(--border-strong)); }
+.stat-label { color: var(--muted); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 700; }
+.stat-value { margin-top: 4px; font-size: 1.65rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat-suffix { font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.stat-card.stat-critical { --stat-color: var(--critical); }
+.stat-card.stat-high { --stat-color: var(--high); }
+.stat-card.stat-medium { --stat-color: var(--medium); }
+.stat-card.stat-low { --stat-color: var(--low); }
+.stat-card.stat-info { --stat-color: var(--info); }
+.stat-card.stat-total { --stat-color: var(--accent); }
+.stat-card.stat-verified { --stat-color: var(--ok); }
+.stat-card.stat-steps { --stat-color: var(--accent-2); }
+.stat-card.stat-critical .stat-value { color: var(--critical); }
+.stat-card.stat-high .stat-value { color: var(--high); }
+.stat-card.stat-medium .stat-value { color: var(--medium); }
+.stat-card.stat-low .stat-value { color: var(--low); }
+.stat-card.stat-info .stat-value { color: var(--info); }
+.stat-card.stat-verified .stat-value { color: var(--ok); }
+.stat-card.stat-steps .stat-value { color: #b9a7ff; }
+.chart-panel { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.donut {
+  position: relative; width: 132px; height: 132px; flex: 0 0 auto; border-radius: 50%;
+  display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06), 0 0 28px rgba(110,231,255,0.08);
+}
+.donut::after {
+  content: ""; position: absolute; inset: 17px; border-radius: 50%;
+  background: #0b1220; border: 1px solid var(--border);
+}
+.donut-center { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.donut-total { font-size: 1.45rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.donut-label { margin-top: 4px; font-size: 0.64rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; }
+.severity-bars { flex: 1 1 180px; min-width: 170px; display: grid; gap: 8px; }
+.severity-bar-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 24px; align-items: center; gap: 8px; font-size: 0.76rem; }
+.severity-bar-label { display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; color: #cbd5e1; }
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+.dot-critical, .fill-critical { background: var(--critical); }
+.dot-high, .fill-high { background: var(--high); }
+.dot-medium, .fill-medium { background: var(--medium); }
+.dot-low, .fill-low { background: var(--low); }
+.dot-info, .fill-info { background: var(--info); }
+.severity-bar-track { height: 7px; background: rgba(148, 163, 184, 0.12); border-radius: 999px; overflow: hidden; }
+.severity-bar-fill { height: 100%; border-radius: inherit; min-width: 0; }
+.severity-bar-count { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 14px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: 16px;
+  background: rgba(17, 25, 43, 0.7);
+}
+.filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.filter-btn {
+  appearance: none; cursor: pointer; font: inherit; font-size: 0.78rem; font-weight: 600;
+  color: #cbd5e1; background: rgba(7, 11, 20, 0.5); border: 1px solid var(--border);
+  padding: 6px 11px; border-radius: 999px; text-transform: capitalize;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.filter-btn:hover { border-color: var(--border-strong); color: #fff; }
+.filter-btn:active { transform: translateY(1px); }
+.filter-btn.is-active { background: rgba(110, 231, 255, 0.14); border-color: rgba(110, 231, 255, 0.45); color: #e6faff; }
+.filter-btn.filter-critical.is-active { background: rgba(255, 77, 94, 0.16); border-color: rgba(255, 77, 94, 0.5); color: #ffd7dc; }
+.filter-btn.filter-high.is-active { background: rgba(255, 138, 61, 0.16); border-color: rgba(255, 138, 61, 0.5); color: #ffe3d1; }
+.filter-btn.filter-medium.is-active { background: rgba(255, 209, 102, 0.14); border-color: rgba(255, 209, 102, 0.5); color: #fff1c7; }
+.filter-btn.filter-low.is-active { background: rgba(77, 163, 255, 0.16); border-color: rgba(77, 163, 255, 0.5); color: #d8ebff; }
+.filter-btn.filter-info.is-active { background: rgba(154, 167, 184, 0.16); border-color: rgba(154, 167, 184, 0.5); color: #eef2f7; }
+.filter-count { opacity: 0.72; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.search-wrap { position: relative; flex: 1 1 220px; max-width: 360px; }
+.search-input {
+  width: 100%; font: inherit; font-size: 0.86rem; color: var(--text);
+  background: rgba(7, 11, 20, 0.62); border: 1px solid var(--border);
+  border-radius: 10px; padding: 9px 12px 9px 34px; outline: none;
+}
+.search-input::placeholder { color: #7f8da3; }
+.search-input:focus { border-color: rgba(110, 231, 255, 0.55); box-shadow: 0 0 0 3px rgba(110, 231, 255, 0.12); }
+.search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.filter-status { margin: 0 0 12px; color: var(--muted); font-size: 0.82rem; }
+.finding-card {
+  position: relative; border: 1px solid var(--border); border-radius: 16px;
+  background: var(--panel); padding: 18px 20px 18px 22px; margin-bottom: 14px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18); overflow: hidden;
+  break-inside: avoid;
+}
+.finding-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--severity-color, var(--info)); }
+.finding-card.severity-critical { --severity-color: var(--critical); }
+.finding-card.severity-high { --severity-color: var(--high); }
+.finding-card.severity-medium { --severity-color: var(--medium); }
+.finding-card.severity-low { --severity-color: var(--low); }
+.finding-card.severity-info { --severity-color: var(--info); }
+.finding-card.is-hidden { display: none; }
+.finding-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 9px; }
+.severity-badge, .verify-badge, .synthetic-badge, .step-status {
+  display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+  font-size: 0.68rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase;
+  padding: 4px 9px; border: 1px solid transparent; white-space: nowrap;
+}
+.badge-critical { color: #ffd7dc; background: rgba(255, 77, 94, 0.16); border-color: rgba(255, 77, 94, 0.45); }
+.badge-high { color: #ffe3d1; background: rgba(255, 138, 61, 0.16); border-color: rgba(255, 138, 61, 0.45); }
+.badge-medium { color: #fff1c7; background: rgba(255, 209, 102, 0.14); border-color: rgba(255, 209, 102, 0.42); }
+.badge-low { color: #d8ebff; background: rgba(77, 163, 255, 0.16); border-color: rgba(77, 163, 255, 0.45); }
+.badge-info { color: #eef2f7; background: rgba(154, 167, 184, 0.14); border-color: rgba(154, 167, 184, 0.4); }
+.verify-ok { color: #a7f3d0; background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.4); }
+.verify-no { color: #fecdd3; background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.36); }
+.synthetic-badge { color: #cbd5e1; background: rgba(148, 163, 184, 0.12); border-color: rgba(148, 163, 184, 0.3); }
+.finding-title { margin: 0 0 7px; font-size: 1.08rem; line-height: 1.3; overflow-wrap: anywhere; }
+.finding-description { margin: 0 0 10px; color: #c4d0e2; font-size: 0.92rem; overflow-wrap: anywhere; }
+.finding-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 0; font-size: 0.78rem; color: var(--muted); }
+.meta-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.meta-label { text-transform: uppercase; letter-spacing: 0.07em; font-size: 0.64rem; font-weight: 700; color: #7f8da3; }
+.meta-item code { color: #d7e3f5; background: rgba(7, 11, 20, 0.5); padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; font-size: 0.76rem; }
+.meta-url { flex-basis: 100%; }
+.evidence-wrap { margin-top: 13px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #080d18; }
+.evidence-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 12px; background: rgba(148, 163, 184, 0.08); border-bottom: 1px solid var(--border);
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted);
+}
+.copy-btn {
+  appearance: none; cursor: pointer; font: inherit; font-size: 0.68rem; font-weight: 700;
+  color: #bfe9ff; background: rgba(110, 231, 255, 0.09); border: 1px solid rgba(110, 231, 255, 0.3);
+  border-radius: 7px; padding: 3px 9px; text-transform: none; letter-spacing: 0.02em;
+}
+.copy-btn:hover { background: rgba(110, 231, 255, 0.16); }
+.evidence-code { margin: 0; padding: 12px 13px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.79rem; line-height: 1.55; color: #cfe3f7; max-height: 340px; }
+.empty-state {
+  text-align: center; padding: 34px 22px; border: 1px dashed var(--border-strong);
+  border-radius: 16px; background: rgba(17, 25, 43, 0.55); color: var(--muted);
+}
+.empty-mark { width: 42px; height: 42px; margin: 0 auto 10px; display: grid; place-items: center; border-radius: 50%; color: var(--ok); background: rgba(52, 211, 153, 0.1); border: 1px solid rgba(52, 211, 153, 0.32); font-size: 1.15rem; }
+.empty-state h3 { margin: 0 0 5px; color: var(--text); font-size: 1.05rem; }
+.empty-state p { margin: 0 auto; max-width: 540px; font-size: 0.9rem; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); }
+table { width: 100%; border-collapse: collapse; min-width: 760px; font-size: 0.84rem; }
+th, td { padding: 11px 13px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; background: rgba(148, 163, 184, 0.06); }
+tbody tr:last-child td { border-bottom: 0; }
+td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
+.table-primary { color: var(--text); overflow-wrap: anywhere; }
+.table-secondary { margin-top: 3px; color: var(--muted); font-size: 0.76rem; overflow-wrap: anywhere; }
+.table-reason { color: #fecdd3; margin-bottom: 6px; overflow-wrap: anywhere; }
+.table-evidence summary { cursor: pointer; color: var(--accent); font-size: 0.78rem; }
+.table-evidence pre { margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; background: #080d18; max-width: 420px; max-height: 220px; }
+.playbook-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.playbook-chip { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px; break-inside: avoid; }
+.playbook-chip-head { display: flex; flex-direction: column; gap: 4px; }
+.playbook-id { font-family: var(--mono); font-size: 0.74rem; color: var(--accent); overflow-wrap: anywhere; }
+.playbook-title { font-weight: 700; font-size: 0.92rem; }
+.playbook-description { margin: 7px 0 0; color: var(--muted); font-size: 0.8rem; }
+.playbook-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.tag { font-size: 0.68rem; color: #cbd5e1; background: rgba(148, 163, 184, 0.12); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
+.timeline { position: relative; display: grid; gap: 8px; }
+.timeline-item { border: 1px solid var(--border); border-radius: 13px; background: var(--panel); overflow: hidden; break-inside: avoid; }
+.timeline-item summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; font-size: 0.9rem; min-height: 46px;
+}
+.timeline-item summary::-webkit-details-marker { display: none; }
+.timeline-item summary:hover { background: rgba(148, 163, 184, 0.05); }
+.timeline-item[open] summary { border-bottom: 1px solid var(--border); }
+.timeline-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); box-shadow: 0 0 9px currentColor; }
+.dot-completed { background: var(--ok); color: var(--ok); }
+.dot-failed { background: var(--fail); color: var(--fail); }
+.dot-blocked { background: var(--warn); color: var(--warn); }
+.dot-running { background: var(--accent); color: var(--accent); }
+.dot-pending, .dot-skipped { background: var(--muted); color: var(--muted); }
+.timeline-title { font-weight: 600; flex: 1 1 auto; overflow-wrap: anywhere; }
+.step-status.status-completed { color: #a7f3d0; background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.35); }
+.step-status.status-failed { color: #fecdd3; background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.35); }
+.step-status.status-blocked { color: #fde68a; background: rgba(251, 191, 36, 0.11); border-color: rgba(251, 191, 36, 0.32); }
+.step-status.status-running { color: #cffafe; background: rgba(110, 231, 255, 0.11); border-color: rgba(110, 231, 255, 0.32); }
+.step-status.status-pending, .step-status.status-skipped { color: #cbd5e1; background: rgba(148, 163, 184, 0.11); border-color: rgba(148, 163, 184, 0.3); }
+.timeline-count { color: var(--muted); font-size: 0.74rem; white-space: nowrap; }
+.timeline-body { padding: 12px 14px 13px 33px; }
+.step-summary { margin: 0; color: #c4d0e2; font-size: 0.84rem; overflow-wrap: anywhere; }
+.step-summary.muted { color: var(--muted); font-style: italic; }
+.step-error { margin: 8px 0 0; color: #fecdd3; font-size: 0.84rem; overflow-wrap: anywhere; }
+.timeline-meta { margin: 8px 0 0; color: #7f8da3; font-size: 0.72rem; }
+.report-footer { margin-top: 42px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.78rem; }
+.report-footer p { margin: 0 0 6px; }
+.warning-line { color: #fbbf24; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+@media (max-width: 860px) {
+  .page { padding: 18px 14px 40px; }
+  .hero { padding: 22px 18px 20px; border-radius: 18px; }
+  .brand-tag { margin-left: 0; flex-basis: 100%; }
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolbar { align-items: stretch; }
+  .search-wrap { max-width: none; flex-basis: 100%; }
+}
+@media (max-width: 480px) {
+  .stat-grid { grid-template-columns: 1fr; }
+  .finding-card { padding: 15px 14px 15px 18px; }
+  .timeline-count { display: none; }
+  .timeline-body { padding-left: 16px; }
+}
+@media print {
+  :root { --text: #111827; --muted: #4b5563; --border: #d1d5db; --border-strong: #9ca3af; }
+  body { background: #fff !important; color: #111827; }
+  .page { max-width: none; padding: 0; }
+  .hero, .panel, .finding-card, .playbook-chip, .timeline-item, .table-wrap, .empty-state {
+    background: #fff !important; color: #111827; box-shadow: none;
+  }
+  .hero { border-color: #9ca3af; }
+  .wordmark span { color: #111827; background: none; -webkit-text-fill-color: #111827; }
+  .target-line { color: #111827; background: #f3f4f6; border-color: #d1d5db; }
+  .hero-summary, .finding-description, .step-summary, .playbook-description { color: #1f2937; }
+  .finding-meta, .section-count, .timeline-count, .timeline-meta { color: #4b5563; }
+  .meta-item code, td code, .evidence-code { color: #111827; background: #f9fafb; }
+  .evidence-wrap, .evidence-head, .table-evidence pre { background: #f9fafb !important; border-color: #d1d5db; }
+  .no-print, .toolbar { display: none !important; }
+  .finding-card, .timeline-item, .playbook-chip { break-inside: avoid; page-break-inside: avoid; }
+  .report-section { margin-top: 20px; }
+  a { color: #111827; text-decoration: underline; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="hero">
+    <div class="brand-row">
+      <svg class="logo-mark" viewBox="0 0 48 48" role="img" aria-label="Revenant logo" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="rvnLogoGradient" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#6ee7ff"/>
+            <stop offset="100%" stop-color="#7c5cff"/>
+          </linearGradient>
+        </defs>
+        <path d="M24 3 42 10v12c0 10-7.2 18.4-18 23C13.2 40.4 6 32 6 22V10L24 3Z" fill="rgba(110,231,255,0.08)" stroke="url(#rvnLogoGradient)" stroke-width="2"/>
+        <path d="M16 31V16h9.2c4.2 0 6.8 2.4 6.8 6 0 2.6-1.4 4.5-3.8 5.4L32 31h-5.2l-3-4.6h-2.9V31H16Zm4.9-8.2h4c1.7 0 2.6-.8 2.6-2.2s-.9-2.2-2.6-2.2h-4v4.4Z" fill="url(#rvnLogoGradient)"/>
+      </svg>
+      <div class="wordmark"><span>REVENANT</span></div>
+      <div class="brand-tag">Authorized security assessment</div>
+    </div>
+    <h1>Security Assessment Report</h1>
+    <div class="target-line"><span aria-hidden="true">&#9679;</span> <span>http://127.0.0.1:34771/</span></div>
+    <div class="meta-row">
+      <span class="meta-pill"><span class="meta-label">Engine</span> <strong>scan</strong></span>
+      <span class="meta-pill"><span class="meta-label">Date</span> <strong>2026-12-16T02:16:14.153Z</strong></span>
+      <span class="status-pill status-completed">Completed</span>
+      <span class="meta-pill">Revenant <strong>v1.1.0</strong></span>
+    </div>
+    <p class="hero-summary">21 findings across 8/8 completed steps with 9 verified.</p>
+  </header>
+
+  <section class="report-section" id="overview" aria-labelledby="overview-heading">
+    <div class="section-head">
+      <h2 id="overview-heading">Overview</h2>
+      <span class="section-count">Run 508fe896-2951-4d90-8266-cbd8eed23bf4</span>
+    </div>
+    <div class="dashboard-grid">
+      <div class="panel">
+        <div class="stat-grid">
+          <div class="stat-card stat-critical"><div class="stat-label">Critical</div><div class="stat-value">0</div></div>
+          <div class="stat-card stat-high"><div class="stat-label">High</div><div class="stat-value">3</div></div>
+          <div class="stat-card stat-medium"><div class="stat-label">Medium</div><div class="stat-value">2</div></div>
+          <div class="stat-card stat-low"><div class="stat-label">Low</div><div class="stat-value">4</div></div>
+          <div class="stat-card stat-info"><div class="stat-label">Info</div><div class="stat-value">12</div></div>
+          <div class="stat-card stat-total"><div class="stat-label">Total findings</div><div class="stat-value">21</div></div>
+          <div class="stat-card stat-verified"><div class="stat-label">Verified</div><div class="stat-value">9</div></div>
+          <div class="stat-card stat-steps"><div class="stat-label">Steps completed</div><div class="stat-value">8<span class="stat-suffix">/8</span></div></div>
+        </div>
+      </div>
+      <div class="panel chart-panel">
+        <div class="donut" style="background:conic-gradient(#ff8a3d 0.00% 14.29%, #ffd166 14.29% 23.81%, #4da3ff 23.81% 42.86%, #9aa7b8 42.86% 100.00%)" role="img" aria-label="Severity distribution">
+    <div class="donut-center"><span class="donut-total">21</span><span class="donut-label">findings</span></div>
+  </div>
+        <div class="severity-bars"><div class="severity-bar-row">
+      <div class="severity-bar-label"><span class="legend-dot dot-critical"></span>critical</div>
+      <div class="severity-bar-track" role="img" aria-label="critical: 0 of 21 findings"><div class="severity-bar-fill fill-critical" style="width:0.00%"></div></div>
+      <div class="severity-bar-count">0</div>
+    </div><div class="severity-bar-row">
+      <div class="severity-bar-label"><span class="legend-dot dot-high"></span>high</div>
+      <div class="severity-bar-track" role="img" aria-label="high: 3 of 21 findings"><div class="severity-bar-fill fill-high" style="width:14.29%"></div></div>
+      <div class="severity-bar-count">3</div>
+    </div><div class="severity-bar-row">
+      <div class="severity-bar-label"><span class="legend-dot dot-medium"></span>medium</div>
+      <div class="severity-bar-track" role="img" aria-label="medium: 2 of 21 findings"><div class="severity-bar-fill fill-medium" style="width:9.52%"></div></div>
+      <div class="severity-bar-count">2</div>
+    </div><div class="severity-bar-row">
+      <div class="severity-bar-label"><span class="legend-dot dot-low"></span>low</div>
+      <div class="severity-bar-track" role="img" aria-label="low: 4 of 21 findings"><div class="severity-bar-fill fill-low" style="width:19.05%"></div></div>
+      <div class="severity-bar-count">4</div>
+    </div><div class="severity-bar-row">
+      <div class="severity-bar-label"><span class="legend-dot dot-info"></span>info</div>
+      <div class="severity-bar-track" role="img" aria-label="info: 12 of 21 findings"><div class="severity-bar-fill fill-info" style="width:57.14%"></div></div>
+      <div class="severity-bar-count">12</div>
+    </div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="report-section" id="findings" aria-labelledby="findings-heading">
+    <div class="section-head">
+      <h2 id="findings-heading">Findings</h2>
+      <span class="section-count">21 findings</span>
+    </div>
+    <div class="toolbar no-print">
+      <div class="filters" role="group" aria-label="Filter findings by severity">
+        <button type="button" class="filter-btn is-active" data-filter="all" aria-pressed="true">All <span class="filter-count">21</span></button>
+<button type="button" class="filter-btn filter-critical" data-filter="critical" aria-pressed="false">critical <span class="filter-count">0</span></button>
+<button type="button" class="filter-btn filter-high" data-filter="high" aria-pressed="false">high <span class="filter-count">3</span></button>
+<button type="button" class="filter-btn filter-medium" data-filter="medium" aria-pressed="false">medium <span class="filter-count">2</span></button>
+<button type="button" class="filter-btn filter-low" data-filter="low" aria-pressed="false">low <span class="filter-count">4</span></button>
+<button type="button" class="filter-btn filter-info" data-filter="info" aria-pressed="false">info <span class="filter-count">12</span></button>
+      </div>
+      <div class="search-wrap">
+        <span class="search-icon" aria-hidden="true">&#128269;</span>
+        <label class="sr-only" for="finding-search">Search findings</label>
+        <input id="finding-search" class="search-input" type="search" placeholder="Search findings, evidence, URLs..." autocomplete="off">
+      </div>
+    </div>
+    <p class="filter-status no-print" id="filter-status" aria-live="polite">Showing 21 of 21 findings</p>
+    <div id="findings-list">
+      <article class="finding-card severity-high" data-severity="high" data-search="reflected xss in parameter q the parameter value was reflected verbatim, without html output encoding, in an html/javascript response. the payload was never executed in a browser. reflected xss confirmed: http 500; get http://127.0.0.1:34771/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;you have an error in your sql syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt; http://127.0.0.1:34771/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e get scan-xss-e3a58ee9eeae report high">
+    <div class="finding-top">
+      <span class="severity-badge badge-high">high</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Reflected XSS in parameter q</h3>
+    <p class="finding-description">The parameter value was reflected verbatim, without HTML output encoding, in an HTML/JavaScript response. The payload was never executed in a browser.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Reflected XSS in parameter q">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-high" data-severity="high" data-search="sql injection in parameter q a quote character in the parameter triggered a database error response that was not present in the benign baseline response. error-based sql injection confirmed: http 500; get http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): you have an error in your sql syntax http://127.0.0.1:34771/search?q=%27 get scan-sqli-59508b482aa9 report high">
+    <div class="finding-top">
+      <span class="severity-badge badge-high">high</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">SQL injection in parameter q</h3>
+    <p class="finding-description">A quote character in the parameter triggered a database error response that was not present in the benign baseline response.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=%27</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for SQL injection in parameter q">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-high" data-severity="high" data-search="exposed .env file the environment configuration file /.env is publicly accessible and contains key=value assignment lines. exposed sensitive file confirmed: http 200; get http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted). http://127.0.0.1:34771/.env get scan-file-930d628cc4ed report high">
+    <div class="finding-top">
+      <span class="severity-badge badge-high">high</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Exposed .env file</h3>
+    <p class="finding-description">The environment configuration file /.env is publicly accessible and contains KEY=VALUE assignment lines.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/.env</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Exposed .env file">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-medium" data-severity="medium" data-search="missing content-security-policy header the response does not define a content-security-policy header, reducing browser-side mitigation against script injection and framing. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the content-security-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-f8723082e15f report medium">
+    <div class="finding-top">
+      <span class="severity-badge badge-medium">medium</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Missing Content-Security-Policy header</h3>
+    <p class="finding-description">The response does not define a Content-Security-Policy header, reducing browser-side mitigation against script injection and framing.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Content-Security-Policy header">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header; observed on 3 pages.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-medium" data-severity="medium" data-search="cookie missing security flags a set-cookie response header is missing one or more recommended cookie security attributes. http 200; first affected url: get http://127.0.0.1:34771/; set-cookie #1 missing flags: secure, httponly, samesite; observed on 1 page; cookie value redacted. http://127.0.0.1:34771/ get scan-cookie-e5525cb90805 report medium">
+    <div class="finding-top">
+      <span class="severity-badge badge-medium">medium</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Cookie missing security flags</h3>
+    <p class="finding-description">A Set-Cookie response header is missing one or more recommended cookie security attributes.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Cookie missing security flags">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-low" data-severity="low" data-search="missing x-content-type-options header the response does not set x-content-type-options: nosniff, allowing some browsers to mime-sniff responses. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the x-content-type-options security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-05ce1d14aad1 report low">
+    <div class="finding-top">
+      <span class="severity-badge badge-low">low</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Missing X-Content-Type-Options header</h3>
+    <p class="finding-description">The response does not set X-Content-Type-Options: nosniff, allowing some browsers to MIME-sniff responses.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing X-Content-Type-Options header">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header; observed on 3 pages.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-low" data-severity="low" data-search="missing x-frame-options header the response does not set x-frame-options and its content-security-policy does not define frame-ancestors. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the x-frame-options security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-24bece13ffab report low">
+    <div class="finding-top">
+      <span class="severity-badge badge-low">low</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Missing X-Frame-Options header</h3>
+    <p class="finding-description">The response does not set X-Frame-Options and its Content-Security-Policy does not define frame-ancestors.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing X-Frame-Options header">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header; observed on 3 pages.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-low" data-severity="low" data-search="missing referrer-policy header the response does not define a referrer-policy header, so referrer disclosure behavior is left to browser defaults. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the referrer-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-0120809b0ea7 report low">
+    <div class="finding-top">
+      <span class="severity-badge badge-low">low</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Missing Referrer-Policy header</h3>
+    <p class="finding-description">The response does not define a Referrer-Policy header, so referrer disclosure behavior is left to browser defaults.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Referrer-Policy header">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header; observed on 3 pages.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-low" data-severity="low" data-search="missing permissions-policy header the response does not define a permissions-policy header to restrict browser feature access. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the permissions-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-7dc4129d5940 report low">
+    <div class="finding-top">
+      <span class="severity-badge badge-low">low</span>
+      <span class="verify-badge verify-ok">Verified 2/2</span>
+      
+    </div>
+    <h3 class="finding-title">Missing Permissions-Policy header</h3>
+    <p class="finding-description">The response does not define a Permissions-Policy header to restrict browser feature access.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Permissions-Policy header">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header; observed on 3 pages.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /  target root url http://127.0.0.1:34771/ assumed as a get input surface. http://127.0.0.1:34771/ get scan-surface-999bb61af07d routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">GET input surface /</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Target root URL http://127.0.0.1:34771/ assumed as a GET input surface.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /  http 200; get http://127.0.0.1:34771/; content-type=text/html; bytes=162; depth=0. http://127.0.0.1:34771/ get scan-page-43fb4db719de routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">Discovered page /</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/; content-type=text/html; bytes=162; depth=0.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  get query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:34771/search?q=hello. http://127.0.0.1:34771/search?q=hello get scan-surface-ba938081dd54 routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">GET input surface /search</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /search">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>GET query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:34771/search?q=hello.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  html form on http://127.0.0.1:34771/: method=get; action=http://127.0.0.1:34771/search; fields=q:text. http://127.0.0.1:34771/ get scan-surface-19368e210de9 routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">GET input surface /search</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /search">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTML form on http://127.0.0.1:34771/: method=GET; action=http://127.0.0.1:34771/search; fields=q:text.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:34771/search?q=hello; content-type=text/html; bytes=43; depth=1. http://127.0.0.1:34771/search?q=hello get scan-page-d927d3159a89 routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">Discovered page /search</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /search">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/search?q=hello; content-type=text/html; bytes=43; depth=1.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:34771/search; content-type=text/html; bytes=38; depth=1. http://127.0.0.1:34771/search get scan-page-70ac77bee31f routes info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">Discovered page /search</h3>
+    
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /search">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/search; content-type=text/html; bytes=38; depth=1.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for scope and authorization confirmation synthetic placeholder observation for step &quot;scope and authorization confirmation&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   scope-synthetic-1 scope info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Scope and authorization confirmation</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Scope and authorization confirmation&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>scope</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Scope and authorization confirmation">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for baseline and technology review synthetic placeholder observation for step &quot;baseline and technology review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   baseline-synthetic-1 baseline info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Baseline and technology review</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Baseline and technology review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>baseline</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Baseline and technology review">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for transport and browser security review synthetic placeholder observation for step &quot;transport and browser security review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   transport-synthetic-1 transport info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Transport and browser security review</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Transport and browser security review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>transport</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Transport and browser security review">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authentication and session review synthetic placeholder observation for step &quot;authentication and session review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   auth-synthetic-1 auth info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Authentication and session review</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Authentication and session review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>auth</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Authentication and session review">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authorization boundary review synthetic placeholder observation for step &quot;authorization boundary review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   authz-synthetic-1 authz info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Authorization boundary review</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Authorization boundary review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>authz</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Authorization boundary review">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for input handling review synthetic placeholder observation for step &quot;input handling review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   input-synthetic-1 input info">
+    <div class="finding-top">
+      <span class="severity-badge badge-info">info</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      <span class="synthetic-badge">Synthetic</span>
+    </div>
+    <h3 class="finding-title">Synthetic offline stub finding for Input handling review</h3>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Input handling review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>input</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Synthetic offline stub finding for Input handling review">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
+        </div>
+  </article>
+    </div>
+  </section>
+
+  <section class="report-section" id="verifications" aria-labelledby="verifications-heading">
+          <div class="section-head">
+            <h2 id="verifications-heading">Verification results</h2>
+            <span class="section-count">9 records</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption class="sr-only">Independent verification results for findings</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Status</th>
+                  <th scope="col">Attempts</th>
+                  <th scope="col">Finding</th>
+                  <th scope="col">Checked</th>
+                  <th scope="col">Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-header-f8723082e15f</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header; observed on 3 pages.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-header-05ce1d14aad1</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header; observed on 3 pages.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-header-24bece13ffab</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header; observed on 3 pages.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-header-0120809b0ea7</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header; observed on 3 pages.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-header-7dc4129d5940</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header; observed on 3 pages.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-cookie-e5525cb90805</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+HTTP 200; first affected URL: GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.
+
+Request 2:
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; cookie value redacted.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-xss-e3a58ee9eeae</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.145Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;
+
+Request 2:
+HTTP 500; raw marker still reflected unescaped on the independent second request.</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-sqli-59508b482aa9</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.148Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax
+
+Request 2:
+HTTP 500; matching SQL error signature (mysql) reproduced: You have an error in your SQL syntax</code></pre></details>
+        </td>
+      </tr><tr>
+        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><code>2</code></td>
+        <td>
+          <div class="table-primary">scan-file-930d628cc4ed</div>
+          
+        </td>
+        <td><code>2026-12-16T02:16:14.152Z</code></td>
+        <td>
+          
+          <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
+Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).
+
+Request 2:
+HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on the independent second request (contents redacted).</code></pre></details>
+        </td>
+      </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+  
+  <section class="report-section" id="steps" aria-labelledby="steps-heading">
+          <div class="section-head">
+            <h2 id="steps-heading">Assessment timeline</h2>
+            <span class="section-count">8/8 completed</span>
+          </div>
+          <div class="timeline"><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Scope and authorization confirmation</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for scope (Scope and authorization confirmation) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:13.998Z &middot; Finished 2026-12-16T02:16:14.000Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Baseline and technology review</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for baseline (Baseline and technology review) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.001Z &middot; Finished 2026-12-16T02:16:14.001Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Route and asset inventory</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">6 findings</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Scan discovery completed 3 HTTP request(s) on http://127.0.0.1:34771; discovered 3 page(s), 3 input surface(s), and 0 endpoint path(s); 6 surface finding(s).</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.002Z &middot; Finished 2026-12-16T02:16:14.082Z &middot; 6 findings</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Transport and browser security review</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for transport (Transport and browser security review) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.025Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Authentication and session review</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for auth (Authentication and session review) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.025Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Authorization boundary review</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for authz (Authorization boundary review) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.026Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Input handling review</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">1 finding</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Synthetic offline stub summary for input (Input handling review) on http://127.0.0.1:34771/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.082Z &middot; Finished 2026-12-16T02:16:14.083Z &middot; 1 finding</p>
+        </div>
+      </details><details class="timeline-item step-completed">
+        <summary>
+          <span class="timeline-dot dot-completed" aria-hidden="true"></span>
+          <span class="timeline-title">Findings and reporting</span>
+          <span class="step-status status-completed">completed</span>
+          <span class="timeline-count">9 findings</span>
+        </summary>
+        <div class="timeline-body">
+          <p class="step-summary">Scan report completed 11 HTTP request(s) (budget 120) on http://127.0.0.1:34771; confirmed 9 finding(s): 3 active check finding(s), 6 header/cookie finding(s); 9 verified on independent second request(s).</p>
+          <p class="timeline-meta">Started 2026-12-16T02:16:14.083Z &middot; Finished 2026-12-16T02:16:14.152Z &middot; 9 findings</p>
+        </div>
+      </details></div>
+        </section>
+
+  <footer class="report-footer">
+    <p>Generated by Revenant v1.1.0.</p>
+    <p class="warning-line">Authorized use only: this report may contain sensitive security information. Use Revenant and its output exclusively on systems you own or have explicit written permission to test.</p>
+  </footer>
+</div>
+<script>
+(function () {
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.finding-card'));
+  var filterButtons = Array.prototype.slice.call(document.querySelectorAll('.filter-btn'));
+  var searchInput = document.getElementById('finding-search');
+  var filterStatus = document.getElementById('filter-status');
+  var activeFilter = 'all';
+
+  function applyFilters() {
+    var query = (searchInput && searchInput.value ? searchInput.value : '').trim().toLowerCase();
+    var visible = 0;
+    cards.forEach(function (card) {
+      var severity = card.getAttribute('data-severity') || '';
+      var haystack = card.getAttribute('data-search') || '';
+      var matchesSeverity = activeFilter === 'all' || severity === activeFilter;
+      var matchesQuery = query === '' || haystack.indexOf(query) !== -1;
+      var show = matchesSeverity && matchesQuery;
+      card.classList.toggle('is-hidden', !show);
+      if (show) { visible += 1; }
+    });
+    if (filterStatus) {
+      var label = activeFilter === 'all' ? 'finding' : activeFilter + ' finding';
+      filterStatus.textContent = 'Showing ' + visible + ' of ' + cards.length + ' ' + label + (cards.length === 1 ? '' : 's');
+    }
+  }
+
+  filterButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      activeFilter = button.getAttribute('data-filter') || 'all';
+      filterButtons.forEach(function (item) {
+        var isActive = item === button;
+        item.classList.toggle('is-active', isActive);
+        item.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+      applyFilters();
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', applyFilters);
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand('copy');
+        resolve();
+      } catch (error) {
+        reject(error);
+      } finally {
+        document.body.removeChild(area);
+      }
+    });
+  }
+
+  document.addEventListener('click', function (event) {
+    var button = event.target && event.target.closest ? event.target.closest('[data-copy]') : null;
+    if (!button) { return; }
+    var wrap = button.closest('.evidence-wrap');
+    var code = wrap ? wrap.querySelector('.evidence-code') : null;
+    if (!code) { return; }
+    var original = button.textContent;
+    copyText(code.textContent || '').then(function () {
+      button.textContent = 'Copied';
+      window.setTimeout(function () { button.textContent = original; }, 1400);
+    }).catch(function () {
+      button.textContent = 'Select manually';
+    });
+  });
+
+  applyFilters();
+})();
+</script>
+</body>
+</html>

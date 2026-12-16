@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { lstat, mkdir, readlink, symlink, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import {
   BANNER,
   VERSION,
@@ -25,6 +25,7 @@ import { isLoopbackTarget } from './web/exploit.js';
 import { formatPlainEnglishResults } from './web/plain-english.js';
 import { DEFAULT_STATE_PATH, runDispatcher } from './dispatcher.js';
 import { loadEnv } from './env.js';
+import { generateReportHtml, validateReportState } from './report.js';
 
 export const ENGINE_ALIASES = new Set([
   'ai',
@@ -38,6 +39,7 @@ export const ENGINE_ALIASES = new Set([
 export const USAGE = [
   'Usage: revenant <url> [options]',
   '       revenant <engine> <url> [options]',
+  '       revenant report <state.json> [--out <file.html>]',
   '       revenant install [--dry-run]',
   '       revenant help | version',
   '',
@@ -50,20 +52,23 @@ export const USAGE = [
   '  revenant scan https://example.test',
   '  revenant exploit --insecure https://127.0.0.1:8443',
   '  revenant dummy https://example.test',
+  '  revenant report state/revenant-state.json --out report.html',
   '  revenant install --dry-run',
   '',
-  'Subcommand aliases (equivalent to --engine <name>):',
+  'Subcommand aliases (equivalent to --engine <name>), plus report:',
   '  ai, deepseek   Autonomous DeepSeek agent (ai is the default)',
   '  web            Route discovery and playbook analysis',
   '  exploit        Deterministic probes with proof and verification',
   '  scan           Adaptive crawl, checks, and verification',
   '  dummy          Explicit offline stub with synthetic findings',
+  '  report         Render a self-contained HTML report from a state JSON file',
   '',
   'Options:',
   '  --engine <name>       Engine: ai (default), deepseek, dummy, web, exploit, or scan',
   `  --state <path>        State file path (default: ${DEFAULT_STATE_PATH})`,
   '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
   '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, or scan)',
+  '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
   '  --help                Show this help message and exit',
   '  --version             Show the version and exit',
   '',
@@ -383,6 +388,169 @@ async function runInstall(argv, io) {
   }
 }
 
+function findReportInvocation(argv) {
+  if (argv.length > 0 && argv[0] === 'report') {
+    return argv.slice(1);
+  }
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--out') {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--out=')) {
+      continue;
+    }
+    if (arg === 'report') {
+      return [...argv.slice(0, index), ...argv.slice(index + 1)];
+    }
+    if (arg.startsWith('-')) {
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function parseReportArguments(argv) {
+  let stateArg = null;
+  let outPath = null;
+  let help = false;
+
+  const requireValue = (name, index, inlineValue) => {
+    if (inlineValue !== undefined) {
+      if (inlineValue === '') {
+        return { error: `option ${name} requires a value.` };
+      }
+      return { value: inlineValue, nextIndex: index };
+    }
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('-')) {
+      return { error: `option ${name} requires a value.` };
+    }
+    return { value: next, nextIndex: index + 1 };
+  };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+
+    if (arg.startsWith('--out')) {
+      const inline = arg.startsWith('--out=') ? arg.slice('--out='.length) : undefined;
+      if (arg !== '--out' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--out', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      outPath = result.value;
+      continue;
+    }
+
+    if (arg.startsWith('-')) {
+      return { error: `unknown option: ${arg}` };
+    }
+
+    if (stateArg !== null) {
+      return { error: 'expected exactly one state file.' };
+    }
+    stateArg = arg;
+  }
+
+  return { stateArg, outPath, help };
+}
+
+async function runReport(argv, io) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  let parsed;
+  try {
+    parsed = parseReportArguments(argv);
+  } catch (error) {
+    parsed = { error: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (parsed.error) {
+    stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+    return 2;
+  }
+
+  if (parsed.help) {
+    stdout.write(
+      'Usage: revenant report <state.json> [--out <file.html>]\n\n' +
+        'Render a standalone, self-contained HTML report from a Revenant state file.\n' +
+        'Default output: revenant-report.html in the current directory.\n'
+    );
+    return 0;
+  }
+
+  if (parsed.stateArg === null) {
+    stderr.write('Error: missing state file.\nRun "revenant --help" for usage.\n');
+    return 2;
+  }
+
+  const stateArg = parsed.stateArg;
+  let raw;
+  try {
+    raw = await readFile(stateArg, 'utf8');
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined;
+    if (code === 'ENOENT') {
+      stderr.write(`Error: state file not found: ${stateArg}\n`);
+    } else {
+      stderr.write(
+        `Error: could not read state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+      );
+    }
+    return 2;
+  }
+
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch (error) {
+    stderr.write(
+      `Error: invalid JSON in state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 2;
+  }
+
+  let html;
+  try {
+    validateReportState(state);
+    html = generateReportHtml(state);
+  } catch (error) {
+    stderr.write(
+      `Error: invalid state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 2;
+  }
+
+  const cwd = typeof io.cwd === 'string' && io.cwd !== '' ? io.cwd : process.cwd();
+  const outPath = parsed.outPath
+    ? path.resolve(cwd, parsed.outPath)
+    : path.resolve(cwd, 'revenant-report.html');
+
+  try {
+    await mkdir(path.dirname(outPath), { recursive: true });
+    await writeFile(outPath, html, 'utf8');
+  } catch (error) {
+    stderr.write(
+      `Error: could not write report ${outPath}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 1;
+  }
+
+  stdout.write(`HTML report written to: ${outPath}\n`);
+  return 0;
+}
+
 function mergeAgentResults(deterministicResult, aiResult) {
   const deterministic =
     deterministicResult && typeof deterministicResult === 'object'
@@ -463,6 +631,11 @@ export async function run(argv, io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const env = io.env ?? process.env;
+
+  const reportArgs = findReportInvocation(argv);
+  if (reportArgs !== null) {
+    return runReport(reportArgs, { ...io, stdout, stderr });
+  }
 
   if (
     argv.length === 1 &&

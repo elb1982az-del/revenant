@@ -60,6 +60,7 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `revenant exploit <url>` | `[options]` | Deterministic probes with proof and verification |
 | `revenant scan <url>` | `[options]` | Adaptive crawl, checks, and verification |
 | `revenant dummy <url>` | `[options]` | Explicit offline stub with synthetic findings |
+| `revenant report <state.json>` | `[--out <file.html>]` | Render a standalone HTML report from saved state |
 | `revenant install` | `[--dry-run]` | Install a launcher symlink in `~/.local/bin` |
 | `revenant help` | | Alias for `--help` |
 | `revenant version` | | Alias for `--version` |
@@ -72,6 +73,7 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `--state <path>` | `/opt/revenant/state/revenant-state.json` | Shared JSON state file path |
 | `--concurrency <n>` | `3` | Maximum parallel steps, integer `1..8` |
 | `--insecure` | off | Allow self-signed TLS for `ai`, `deepseek`, `web`, `exploit`, or `scan` |
+| `--out <file.html>` | `revenant-report.html` | Output path for `report`; flags may appear before or after the subcommand/state |
 | `--help` | | Show help and exit `0` |
 | `--version` | | Show version and exit `0` |
 
@@ -101,7 +103,43 @@ The CLI prints:
 
 State is written atomically as JSON with schema `revenant.state.v1` to `--state` (default `/opt/revenant/state/revenant-state.json`). It records target, engine, concurrency, plan steps, step statuses/summaries/findings, aggregated findings/playbooks/verifications, and ordered events. The state file contains no API keys; deterministic exploit findings redact password and cookie values, while autonomous AI evidence is stored as returned.
 
-Exit codes: `0` help/version or successful completed run; `1` plan denied/EOF or dispatch failure/blocked steps; `2` usage, target, or engine configuration error. Errors are concise and prefixed `Error:`.
+Exit codes: `0` help/version or successful completed run; `1` plan denied/EOF or dispatch failure/blocked steps; `2` usage, target, engine configuration, or report state errors. Errors are concise and prefixed `Error:`.
+
+## Beautiful HTML reports
+
+Turn any saved state file into a polished, self-contained report with the `report` subcommand:
+
+![Revenant HTML report](docs/images/report-ui.png)
+
+```sh
+# Generate from the default/state file into a chosen path
+revenant report state/revenant-state.json --out report.html
+
+# Flags also work before the subcommand or after the state file
+revenant --out report.html report state/revenant-state.json
+revenant report state/revenant-state.json --out=report.html
+
+# Omit --out to write ./revenant-report.html
+revenant report /tmp/revenant-scan.json
+```
+
+The report is a single HTML file with inline CSS and minimal inline JavaScript. It makes no external network requests and uses no external fonts, CDNs, or images. It includes:
+
+- A branded hero header with target URL, engine, date, run status, and one-line summary.
+- Overview dashboard cards for severity counts, total findings, verified findings, and completed steps, plus a pure CSS/SVG severity distribution visualization.
+- Severity filter buttons and full-text search for findings.
+- Finding cards with severity and verification badges, method/URL/status metadata, and copyable monospace evidence.
+- Verification results, selected playbook chips, and a collapsible step timeline.
+- Responsive layout, keyboard/focus styles, print-friendly styling, and an authorized-use warning footer.
+
+All state content is HTML-escaped before rendering. Missing state files and invalid JSON/state documents exit `2` with an `Error:` message.
+
+A full sample report generated from a real local scan of `examples/demo-server.mjs` is committed at [`docs/sample-report.html`](docs/sample-report.html). Regenerate it with:
+
+```sh
+npm run report-demo
+```
+
 
 ## Configuration
 
@@ -131,6 +169,7 @@ npm test
 node --test
 node scripts/web-proof.mjs
 node scripts/exploit-proof.mjs
+node scripts/report-proof.mjs
 bash -n scripts/install.sh
 ```
 
