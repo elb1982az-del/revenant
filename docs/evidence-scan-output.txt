@@ -1,0 +1,104 @@
+Revenant — Authorized Web Application Security Assessment Planner
+Use only on systems you own or have explicit written permission to test.
+
+Target
+------
+  URL    : http://127.0.0.1:8765/
+  Origin : http://127.0.0.1:8765
+
+Assessment plan preview
+------------------------
+Target: http://127.0.0.1:8765/
+Origin: http://127.0.0.1:8765
+
+No requests have been sent. This is a preview only.
+
+Steps:
+1. Scope and authorization confirmation: verify written authorization, define the in-scope hosts and paths, and confirm testing windows and exclusions before any future action.
+2. Baseline and technology review: document the observed application entry points and compare stated technologies against the agreed scope.
+3. Route and asset inventory: map in-scope pages, routes, and referenced assets into a review checklist.
+4. Transport and browser security review: examine HTTPS usage, security headers, cookie flags, and browser-facing protections.
+5. Authentication and session review: review login flows, session management, logout behavior, and credential handling requirements.
+6. Authorization boundary review: plan checks for role and permission separation and for access to objects outside the intended context.
+7. Input handling review: plan checks for validation, encoding, and safe handling of untrusted input across request and response surfaces.
+8. Findings and reporting: consolidate observations, assign severity, document evidence, and prepare remediation guidance.
+
+------------------------
+Plan preview complete for http://127.0.0.1:8765. This milestone performs no scanning, crawling, fingerprinting, or request sending.
+
+Approve this plan? [y/N] 
+Approved. Starting the parallel dispatcher.
+
+Dispatcher
+----------
+  engine=scan
+  concurrency=3
+  state=/tmp/rev-demo-state.json
+
+Started: scope
+Completed: scope
+Started: baseline
+Completed: baseline
+Started: routes
+Started: transport
+Started: auth
+Completed: transport
+Completed: auth
+Started: authz
+Completed: authz
+Completed: routes
+Started: input
+Completed: input
+Started: report
+Completed: report
+
+Results
+-------
+Final counts: 8 completed, 0 failed, 0 blocked. Findings: 21.
+
+Findings by severity:
+  HIGH (3)
+    - [high] Reflected XSS in parameter q (report; observed)
+    - [high] SQL injection in parameter q (report; observed)
+    - [high] Exposed .env file (report; observed)
+  MEDIUM (2)
+    - [medium] Missing Content-Security-Policy header (report; observed)
+    - [medium] Cookie missing security flags (report; observed)
+  LOW (4)
+    - [low] Missing X-Content-Type-Options header (report; observed)
+    - [low] Missing X-Frame-Options header (report; observed)
+    - [low] Missing Referrer-Policy header (report; observed)
+    - [low] Missing Permissions-Policy header (report; observed)
+  INFO (12)
+    - [info] Synthetic offline stub finding for Scope and authorization confirmation (scope; synthetic)
+    - [info] Synthetic offline stub finding for Baseline and technology review (baseline; synthetic)
+    - [info] Synthetic offline stub finding for Transport and browser security review (transport; synthetic)
+    - [info] Synthetic offline stub finding for Authentication and session review (auth; synthetic)
+    - [info] Synthetic offline stub finding for Authorization boundary review (authz; synthetic)
+    - [info] GET input surface / (routes; observed)
+    - [info] Discovered page / (routes; observed)
+    - [info] GET input surface /search (routes; observed)
+    - [info] GET input surface /search (routes; observed)
+    - [info] Discovered page /search (routes; observed)
+    - [info] Discovered page /search (routes; observed)
+    - [info] Synthetic offline stub finding for Input handling review (input; synthetic)
+
+Plain-English results:
+----------------------
+- Missing Content-Security-Policy header: The response does not define a Content-Security-Policy header, reducing browser-side mitigation against script injection and framing. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; response omitted the Content-Security-Policy security header; observed on 3 pages. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Missing X-Content-Type-Options header: The response does not set X-Content-Type-Options: nosniff, allowing some browsers to MIME-sniff responses. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; response omitted the X-Content-Type-Options security header; observed on 3 pages. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Missing X-Frame-Options header: The response does not set X-Frame-Options and its Content-Security-Policy does not define frame-ancestors. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; response omitted the X-Frame-Options security header; observed on 3 pages. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Missing Referrer-Policy header: The response does not define a Referrer-Policy header, so referrer disclosure behavior is left to browser defaults. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; response omitted the Referrer-Policy security header; observed on 3 pages. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Missing Permissions-Policy header: The response does not define a Permissions-Policy header to restrict browser feature access. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; response omitted the Permissions-Policy security header; observed on 3 pages. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Cookie missing security flags: A Set-Cookie response header is missing one or more recommended cookie security attributes. Evidence: HTTP 200; first affected URL: GET http://127.0.0.1:8765/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted. Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Reflected XSS in parameter q: The parameter value was reflected verbatim, without HTML output encoding, in an HTML/JavaScript response. The payload was never executed in a browser. Evidence: Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:8765/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter "q" reflected the raw marker without encoding; snippet: <html><body>You have an error in your SQL syntax near rvn9271"><svg/onload=1></body></html> Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- SQL injection in parameter q: A quote character in the parameter triggered a database error response that was not present in the benign baseline response. Evidence: Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:8765/search?q=%27; parameter "q"; matched database error signature (mysql): You have an error in your SQL syntax Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+- Exposed .env file: The environment configuration file /.env is publicly accessible and contains KEY=VALUE assignment lines. Evidence: Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:8765/.env; matched strong signature "exposed-env:key-value-lines" (contents redacted). Reproducible: yes (2/2 requests). Status: confirmed and verified reproducible.
+Confirmed 9 finding(s); 9 verified reproducible.
+
+State saved to: /tmp/rev-demo-state.json
+
+Next steps
+----------
+  - Review the findings above and confirm evidence in the saved state file.
+  - Remediate confirmed issues, then re-run with a fresh --state path.

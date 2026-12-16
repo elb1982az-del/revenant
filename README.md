@@ -12,6 +12,16 @@ Autonomous web application security CLI with real tool calling, adaptive scannin
 
 ---
 
+## Screenshots & evidence
+
+![Revenant scan output](docs/images/scan-output.png)
+
+Real run against the bundled local demo app (`examples/demo-server.mjs`): 8/8 steps
+completed, 9 confirmed findings, 9/9 verified reproducible. Full transcript and
+reproduce steps: [docs/evidence.md](docs/evidence.md).
+
+---
+
 ## Quick start
 
 Requires Node.js 22 or newer. There are no external runtime dependencies. `openssl` is used only by the local HTTPS test fixture.
