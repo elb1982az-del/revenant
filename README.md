@@ -173,7 +173,19 @@ node scripts/report-proof.mjs
 bash -n scripts/install.sh
 ```
 
-Tests use the built-in `node:test` runner and are offline. They use injectable fake `fetch` implementations, dummy agents, and a temporary local HTTPS fixture on `127.0.0.1`; they never contact external networks. Proof scripts exercise the deterministic web/exploit pipelines against that fixture. All documentation examples use placeholder hosts such as `https://example.test`.
+Tests use the built-in `node:test` runner and are offline by default. `npm test` uses injectable fake `fetch` implementations, dummy agents, and a temporary local HTTPS fixture on `127.0.0.1`; it never contacts external networks. Proof scripts exercise the deterministic web/exploit pipelines against that fixture. All documentation examples use placeholder hosts such as `https://example.test`.
+
+### Live-target mode (opt-in)
+
+`npm test` always stays offline; the live tests are skipped unless `REVENANT_LIVE_URL` is set. Point live mode only at a URL you own or have explicit written permission to test. Live mode runs the deterministic `web` pipeline and the adaptive `scan` checks (including verification requests) against that URL, with `DEEPSEEK_API_KEY` empty so no AI or external model requests are made.
+
+```sh
+REVENANT_LIVE_URL=https://example.test npm run test:live
+# with self-signed/expired TLS:
+REVENANT_LIVE_URL=https://example.test REVENANT_LIVE_INSECURE=1 npm run test:live
+```
+
+The live suite validates the target URL, performs a bounded read-only GET/HEAD check, runs the `web` CLI end-to-end, and runs the adaptive `scan` CLI end-to-end. It asserts that the pipeline completed correctly, not that any vulnerabilities were found. Only use live mode against an authorized target.
 
 ## License
 
