@@ -1,8 +1,6 @@
 # Revenant
 
-Authorized web application security assessment planner with an adaptive scan engine, verification loop, and plain-English results.
-
-> **Authorized-use only.** Use Revenant only on systems you own or have explicit written permission to test.
+Autonomous web application security CLI with real tool calling, adaptive scanning, verification loop, and plain-English results.
 
 ## Quick start
 
