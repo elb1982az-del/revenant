@@ -2,6 +2,16 @@
 
 Autonomous web application security CLI with real tool calling, adaptive scanning, verification loop, and plain-English results.
 
+---
+
+# ⚠️ WARNING — AUTHORIZED USE ONLY
+
+> **Revenant is intended exclusively for authorized security testing on systems you own or have explicit written permission to test.**
+>
+> Unauthorized scanning, probing, or exploitation may be illegal and can cause damage. You are solely responsible for obtaining proper authorization and complying with all applicable laws before using this tool. The author assumes no responsibility or liability for misuse or any damage caused by this software. **Do not use Revenant against any system you do not own or have written permission to test.**
+
+---
+
 ## Quick start
 
 Requires Node.js 22 or newer. There are no external runtime dependencies. `openssl` is used only by the local HTTPS test fixture.
