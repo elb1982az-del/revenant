@@ -14,11 +14,15 @@ Autonomous web application security CLI with real tool calling, adaptive scannin
 
 ## Screenshots & evidence
 
-![Revenant scan output](docs/images/scan-output.png)
+![Live assessment output](docs/images/live-scan-output.png)
 
-Real run against the bundled local demo app (`examples/demo-server.mjs`): 8/8 steps
-completed, 9 confirmed findings, 9/9 verified reproducible. Full transcript and
-reproduce steps: [docs/evidence.md](docs/evidence.md).
+Authorized AI assessment of a public intentionally vulnerable demo app (host and
+credentials redacted): 9 confirmed findings, 9/9 verified reproducible — including path
+traversal, broken access control, IDOR, reflected XSS, and sensitive data exposure.
+Full write-up: [docs/evidence-live.md](docs/evidence-live.md).
+
+Reproducible local demo (bundled `examples/demo-server.mjs`): 8/8 steps, 9 confirmed
+findings, 9/9 verified — [docs/evidence.md](docs/evidence.md).
 
 ---
 
