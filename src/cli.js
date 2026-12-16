@@ -1,0 +1,693 @@
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { lstat, mkdir, readlink, symlink, unlink } from 'node:fs/promises';
+import {
+  BANNER,
+  VERSION,
+  NO_REQUESTS_STATEMENT,
+  TargetError,
+  validateTarget,
+  generatePlan,
+  getStructuredPlan
+} from './plan.js';
+import {
+  APPROVAL_PROMPT,
+  askForApproval,
+  outcomeMessage
+} from './orchestrator.js';
+import { createDummyAgent } from './agents.js';
+import { createWebEngine } from './web/engine.js';
+import { createExploitEngine } from './web/exploit-engine.js';
+import { createScanEngine } from './web/scan-engine.js';
+import { createAiEngine } from './web/ai-engine.js';
+import { isLoopbackTarget } from './web/exploit.js';
+import { formatPlainEnglishResults } from './web/plain-english.js';
+import { DEFAULT_STATE_PATH, runDispatcher } from './dispatcher.js';
+import { loadEnv } from './env.js';
+
+export const ENGINE_ALIASES = new Set([
+  'ai',
+  'deepseek',
+  'dummy',
+  'web',
+  'exploit',
+  'scan'
+]);
+
+export const USAGE = [
+  'Usage: revenant <url> [options]',
+  '       revenant <engine> <url> [options]',
+  '       revenant install [--dry-run]',
+  '       revenant help | version',
+  '',
+  'Preview a plain-English assessment plan for an authorized target and ask for',
+  'approval before dispatching work. Only http:// and https:// URLs without',
+  'credentials are accepted.',
+  '',
+  'Quick start:',
+  '  revenant https://example.test',
+  '  revenant scan https://example.test',
+  '  revenant exploit --insecure https://127.0.0.1:8443',
+  '  revenant dummy https://example.test',
+  '  revenant install --dry-run',
+  '',
+  'Subcommand aliases (equivalent to --engine <name>):',
+  '  ai, deepseek   Autonomous DeepSeek agent (ai is the default)',
+  '  web            Route discovery and playbook analysis',
+  '  exploit        Deterministic probes with proof and verification',
+  '  scan           Adaptive crawl, checks, and verification',
+  '  dummy          Explicit offline stub with synthetic findings',
+  '',
+  'Options:',
+  '  --engine <name>       Engine: ai (default), deepseek, dummy, web, exploit, or scan',
+  `  --state <path>        State file path (default: ${DEFAULT_STATE_PATH})`,
+  '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
+  '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, or scan)',
+  '  --help                Show this help message and exit',
+  '  --version             Show the version and exit',
+  '',
+  'Engines:',
+  '  ai / deepseek  Autonomous agent using DeepSeek tool calling.',
+  '  web            HTTP route discovery plus playbook analysis.',
+  '  exploit        Probes with proof records and independent verification.',
+  '  scan           Same-origin adaptive scan with verified checks.',
+  '  dummy          Offline stub; performs no network activity.',
+  '',
+  'When DEEPSEEK_API_KEY is set, web, exploit, and scan also run the autonomous',
+  'AI loop and merge its results. Any http:// or https:// target is accepted.',
+  '',
+  'Exit codes:',
+  '  0  Help/version shown, or plan approved and all steps completed',
+  '  1  Plan not approved, approval aborted at EOF, or dispatch failed/blocked',
+  '  2  Usage error, invalid target URL, or missing engine configuration'
+].join('\n');
+
+function normalizeEngineAlias(argv) {
+  if (argv.length > 0 && ENGINE_ALIASES.has(argv[0])) {
+    return ['--engine', argv[0], ...argv.slice(1)];
+  }
+  return argv;
+}
+
+function parseArguments(argv) {
+  let engine = 'ai';
+  let statePath = DEFAULT_STATE_PATH;
+  let concurrency = 3;
+  let insecure = false;
+  let targetArg = null;
+
+  const requireValue = (name, index, inlineValue) => {
+    if (inlineValue !== undefined) {
+      if (inlineValue === '') {
+        return { error: `option ${name} requires a value.` };
+      }
+      return { value: inlineValue, nextIndex: index };
+    }
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('-')) {
+      return { error: `option ${name} requires a value.` };
+    }
+    return { value: next, nextIndex: index + 1 };
+  };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+
+    if (arg.startsWith('--engine')) {
+      const inline = arg.startsWith('--engine=') ? arg.slice('--engine='.length) : undefined;
+      if (arg !== '--engine' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--engine', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      if (
+        result.value !== 'ai' &&
+        result.value !== 'deepseek' &&
+        result.value !== 'dummy' &&
+        result.value !== 'web' &&
+        result.value !== 'exploit' &&
+        result.value !== 'scan'
+      ) {
+        return {
+          error: `invalid engine: ${result.value} (expected ai, deepseek, dummy, web, exploit, or scan).`
+        };
+      }
+      engine = result.value;
+      continue;
+    }
+
+    if (arg.startsWith('--state')) {
+      const inline = arg.startsWith('--state=') ? arg.slice('--state='.length) : undefined;
+      if (arg !== '--state' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--state', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      statePath = result.value;
+      continue;
+    }
+
+    if (arg.startsWith('--concurrency')) {
+      const inline = arg.startsWith('--concurrency=')
+        ? arg.slice('--concurrency='.length)
+        : undefined;
+      if (arg !== '--concurrency' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--concurrency', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      if (!/^\d+$/.test(result.value)) {
+        return {
+          error: `invalid concurrency: ${result.value} (expected an integer from 1 to 8).`
+        };
+      }
+      const parsed = Number.parseInt(result.value, 10);
+      if (parsed < 1 || parsed > 8) {
+        return {
+          error: `invalid concurrency: ${result.value} (expected an integer from 1 to 8).`
+        };
+      }
+      concurrency = parsed;
+      continue;
+    }
+
+    if (arg === '--insecure') {
+      insecure = true;
+      continue;
+    }
+
+    if (arg.startsWith('-')) {
+      return { error: `unknown option: ${arg}` };
+    }
+
+    if (targetArg !== null) {
+      return { error: 'expected exactly one target URL.' };
+    }
+    targetArg = arg;
+  }
+
+  if (
+    insecure &&
+    engine !== 'ai' &&
+    engine !== 'deepseek' &&
+    engine !== 'web' &&
+    engine !== 'exploit' &&
+    engine !== 'scan'
+  ) {
+    return {
+      error:
+        '--insecure is only allowed with --engine ai, deepseek, web, exploit, or scan.'
+    };
+  }
+
+  if (targetArg === null) {
+    return { missingTarget: true };
+  }
+
+  return {
+    options: {
+      engine,
+      statePath,
+      concurrency,
+      insecure,
+      targetArg
+    }
+  };
+}
+
+function progressLine(event) {
+  if (event.type === 'step_started') {
+    return `Started: ${event.stepId}\n`;
+  }
+  if (event.type === 'step_completed') {
+    return `Completed: ${event.stepId}\n`;
+  }
+  if (event.type === 'step_failed') {
+    return `Failed: ${event.stepId} (${event.error ?? 'unknown error'})\n`;
+  }
+  if (event.type === 'step_blocked') {
+    return `Blocked: ${event.stepId}\n`;
+  }
+  return '';
+}
+
+function sectionHeader(title) {
+  return `\n${title}\n${'-'.repeat(title.length)}\n`;
+}
+
+function formatFindingsBySeverity(findings) {
+  const order = ['critical', 'high', 'medium', 'low', 'info'];
+  const groups = new Map();
+  for (const severity of order) {
+    groups.set(severity, []);
+  }
+  for (const finding of findings) {
+    const raw =
+      typeof finding?.severity === 'string'
+        ? finding.severity.trim().toLowerCase()
+        : '';
+    const severity = order.includes(raw) ? raw : 'info';
+    groups.get(severity).push(finding);
+  }
+
+  const lines = ['Findings by severity:'];
+  if (findings.length === 0) {
+    lines.push('  - none');
+    return lines.join('\n');
+  }
+
+  for (const severity of order) {
+    const entries = groups.get(severity);
+    if (entries.length === 0) {
+      continue;
+    }
+    lines.push(`  ${severity.toUpperCase()} (${entries.length})`);
+    for (const finding of entries) {
+      const originNote =
+        finding.synthetic === false ? 'observed' : 'synthetic';
+      lines.push(
+        `    - [${severity}] ${finding.title ?? finding.id} (${finding.stepId}; ${originNote})`
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+async function runInstall(argv, io) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const env = io.env ?? process.env;
+  let dryRun = false;
+
+  for (const arg of argv) {
+    if (arg === '--dry-run') {
+      dryRun = true;
+      continue;
+    }
+    if (arg === '--help' || arg === '-h') {
+      stdout.write(
+        'Usage: revenant install [--dry-run]\n\n' +
+          'Creates a revenant launcher symlink in ~/.local/bin (no root needed).\n'
+      );
+      return 0;
+    }
+    stderr.write(`Error: unknown install option: ${arg}\n`);
+    return 2;
+  }
+
+  const repoRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+  );
+  const binPath = path.join(repoRoot, 'bin', 'revenant.js');
+  const home = typeof env.HOME === 'string' && env.HOME.trim() !== ''
+    ? env.HOME
+    : os.homedir();
+  const installDir = path.join(home, '.local', 'bin');
+  const linkPath = path.join(installDir, 'revenant');
+  const pathHint =
+    'Add ~/.local/bin to PATH if needed: export PATH="$HOME/.local/bin:$PATH"';
+
+  let binStat = null;
+  try {
+    binStat = await lstat(binPath);
+  } catch {
+    binStat = null;
+  }
+  if (!binStat) {
+    stderr.write(
+      `Error: launcher target not found at ${binPath}. Run "npm link" from the repository instead.\n`
+    );
+    return 1;
+  }
+
+  if (dryRun) {
+    stdout.write('Install (dry run)\n');
+    stdout.write('-----------------\n');
+    stdout.write(`Launcher : ${linkPath}\n`);
+    stdout.write(`Target   : ${binPath}\n`);
+    stdout.write(`Action   : symlink ${linkPath} -> ${binPath}\n`);
+    stdout.write(`${pathHint}\n`);
+    stdout.write('Alternative: run "npm link" from the repository.\n');
+    return 0;
+  }
+
+  try {
+    await mkdir(installDir, { recursive: true });
+
+    let existing = null;
+    try {
+      existing = await lstat(linkPath);
+    } catch {
+      existing = null;
+    }
+
+    if (existing) {
+      if (existing.isSymbolicLink()) {
+        const current = await readlink(linkPath);
+        const resolved = path.resolve(installDir, current);
+        if (resolved === binPath) {
+          stdout.write(`Launcher already installed: ${linkPath} -> ${binPath}\n`);
+          stdout.write(`${pathHint}\n`);
+          return 0;
+        }
+        await unlink(linkPath);
+      } else {
+        stderr.write(
+          `Error: ${linkPath} already exists and is not a symlink. Remove it or run "npm link" instead.\n`
+        );
+        return 1;
+      }
+    }
+
+    await symlink(binPath, linkPath);
+    stdout.write(`Installed launcher: ${linkPath} -> ${binPath}\n`);
+    stdout.write(`${pathHint}\n`);
+    stdout.write('Alternative: run "npm link" from the repository.\n');
+    return 0;
+  } catch (error) {
+    stderr.write(
+      `Error: could not install launcher (${error instanceof Error ? error.message : String(error)}).\n`
+    );
+    return 1;
+  }
+}
+
+function mergeAgentResults(deterministicResult, aiResult) {
+  const deterministic =
+    deterministicResult && typeof deterministicResult === 'object'
+      ? deterministicResult
+      : {};
+  const ai = aiResult && typeof aiResult === 'object' ? aiResult : {};
+
+  const findings = [];
+  const seenFindingIds = new Set();
+  for (const finding of [
+    ...(Array.isArray(deterministic.findings) ? deterministic.findings : []),
+    ...(Array.isArray(ai.findings) ? ai.findings : [])
+  ]) {
+    if (!finding || typeof finding !== 'object' || Array.isArray(finding)) {
+      continue;
+    }
+    if (typeof finding.id === 'string' && finding.id !== '') {
+      if (seenFindingIds.has(finding.id)) {
+        continue;
+      }
+      seenFindingIds.add(finding.id);
+    }
+    findings.push(finding);
+  }
+
+  const playbooks = [];
+  const seenPlaybookIds = new Set();
+  for (const playbook of [
+    ...(Array.isArray(deterministic.playbooks) ? deterministic.playbooks : []),
+    ...(Array.isArray(ai.playbooks) ? ai.playbooks : [])
+  ]) {
+    if (!playbook || typeof playbook !== 'object' || Array.isArray(playbook)) {
+      continue;
+    }
+    if (typeof playbook.id === 'string' && playbook.id !== '') {
+      if (seenPlaybookIds.has(playbook.id)) {
+        continue;
+      }
+      seenPlaybookIds.add(playbook.id);
+    }
+    playbooks.push(playbook);
+  }
+
+  const verifications = [
+    ...(Array.isArray(deterministic.verifications)
+      ? deterministic.verifications
+      : []),
+    ...(Array.isArray(ai.verifications) ? ai.verifications : [])
+  ];
+
+  const summary = [
+    typeof deterministic.summary === 'string' ? deterministic.summary.trim() : '',
+    typeof ai.summary === 'string' ? ai.summary.trim() : ''
+  ]
+    .filter((part) => part !== '')
+    .join(' ');
+
+  return { summary, findings, playbooks, verifications };
+}
+
+function createHybridAgent(deterministicAgent, aiAgent) {
+  return async function hybridAgent(context) {
+    const deterministicResult = await deterministicAgent(context);
+    if (context?.step?.id !== 'report') {
+      return deterministicResult;
+    }
+    const aiResult = await aiAgent(context);
+    return mergeAgentResults(deterministicResult, aiResult);
+  };
+}
+
+/**
+ * Run the CLI with injectable streams for testing.
+ * Returns the process exit code.
+ */
+export async function run(argv, io = {}) {
+  const stdin = io.stdin ?? process.stdin;
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const env = io.env ?? process.env;
+
+  if (
+    argv.length === 1 &&
+    (argv[0] === '--help' || argv[0] === 'help')
+  ) {
+    stdout.write(`${USAGE}\n`);
+    return 0;
+  }
+
+  if (
+    argv.length === 1 &&
+    (argv[0] === '--version' || argv[0] === 'version')
+  ) {
+    stdout.write(`revenant ${VERSION}\n`);
+    return 0;
+  }
+
+  if (argv.length > 0 && argv[0] === 'install') {
+    return runInstall(argv.slice(1), { ...io, stdout, stderr, env });
+  }
+
+  if (argv.length === 0) {
+    stderr.write('Error: missing target URL.\nRun "revenant --help" for usage.\n');
+    return 2;
+  }
+
+  let parsedArgs;
+  try {
+    parsedArgs = parseArguments(normalizeEngineAlias(argv));
+  } catch (error) {
+    parsedArgs = { error: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (parsedArgs.missingTarget) {
+    stderr.write('Error: missing target URL.\nRun "revenant --help" for usage.\n');
+    return 2;
+  }
+
+  if (parsedArgs.error) {
+    stderr.write(`Error: ${parsedArgs.error}\nRun "revenant --help" for usage.\n`);
+    return 2;
+  }
+
+  const { engine, statePath, concurrency, insecure, targetArg } = parsedArgs.options;
+
+  let target;
+  try {
+    target = validateTarget(targetArg);
+  } catch (error) {
+    if (error instanceof TargetError) {
+      stderr.write(`Error: ${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+
+  stdout.write(`${BANNER}\n\n`);
+  stdout.write('Target\n------\n');
+  stdout.write(`  URL    : ${target.url}\n`);
+  stdout.write(`  Origin : ${target.origin}\n\n`);
+  stdout.write(`${generatePlan(target)}\n\n`);
+
+  const decision = await askForApproval({ stdin, stdout });
+
+  stdout.write('\n');
+
+  if (decision !== true) {
+    if (decision === false) {
+      stdout.write(`${outcomeMessage(false)}\n`);
+      return 1;
+    }
+    stdout.write(`${outcomeMessage(null)}\n`);
+    return 1;
+  }
+
+  if (io.env === undefined) {
+    loadEnv({
+      env,
+      ...(io.envPath !== undefined ? { envPath: io.envPath } : {})
+    });
+  } else if (io.envPath !== undefined) {
+    loadEnv({ env, envPath: io.envPath });
+  }
+
+  if (engine === 'deepseek' || engine === 'ai') {
+    const rawKey = env.DEEPSEEK_API_KEY;
+    if (typeof rawKey !== 'string' || rawKey.trim() === '') {
+      stderr.write(
+        'Error: DEEPSEEK_API_KEY is missing. Set it in .env or the environment, or use --engine dummy for the offline proof.\n'
+      );
+      return 2;
+    }
+  }
+
+  const resolveModel = () =>
+    (typeof env.DEEPSEEK_MODEL === 'string' && env.DEEPSEEK_MODEL.trim()) ||
+    (typeof env.REVENANT_MODEL === 'string' && env.REVENANT_MODEL.trim()) ||
+    undefined;
+
+  let agent;
+  try {
+    if (engine === 'dummy') {
+      agent = createDummyAgent();
+    } else if (engine === 'web' || engine === 'exploit' || engine === 'scan') {
+      const engineOptions = { insecureTls: insecure === true };
+      let deterministicAgent;
+      if (engine === 'web') {
+        deterministicAgent = createWebEngine(engineOptions);
+      } else if (engine === 'exploit') {
+        deterministicAgent = createExploitEngine(engineOptions);
+      } else {
+        deterministicAgent = createScanEngine(engineOptions);
+      }
+
+      const rawKey = env.DEEPSEEK_API_KEY;
+      if (
+        (typeof io.aiAgent === 'function') ||
+        (typeof rawKey === 'string' && rawKey.trim() !== '')
+      ) {
+        const autonomousAgent =
+          typeof io.aiAgent === 'function'
+            ? io.aiAgent
+            : createAiEngine({
+                apiKey: rawKey.trim(),
+                model: resolveModel(),
+                insecureTls: insecure === true,
+                fetchImpl: io.fetchImpl ?? io.fetch,
+                env,
+                ...(io.aiEngineOptions && typeof io.aiEngineOptions === 'object'
+                  ? io.aiEngineOptions
+                  : {})
+              });
+        agent = createHybridAgent(deterministicAgent, autonomousAgent);
+      } else {
+        agent = deterministicAgent;
+      }
+    } else if (engine === 'ai' || engine === 'deepseek') {
+      const apiKey = env.DEEPSEEK_API_KEY.trim();
+      const model = resolveModel();
+      agent = createAiEngine({
+        apiKey,
+        model,
+        insecureTls: insecure === true,
+        fetchImpl: io.fetchImpl ?? io.fetch,
+        env,
+        ...(env.REVENANT_AI_MAX_TOOLS !== undefined
+          ? { maxToolCalls: env.REVENANT_AI_MAX_TOOLS }
+          : {}),
+        ...(io.aiEngineOptions && typeof io.aiEngineOptions === 'object'
+          ? io.aiEngineOptions
+          : {})
+      });
+    }
+  } catch (error) {
+    stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
+
+  stdout.write(`${outcomeMessage(true)}\n\n`);
+  stdout.write('Dispatcher\n----------\n');
+  stdout.write(`  engine=${engine}\n`);
+  stdout.write(`  concurrency=${concurrency}\n`);
+  stdout.write(`  state=${statePath}\n`);
+  if (
+    (engine === 'ai' ||
+      engine === 'deepseek' ||
+      engine === 'web' ||
+      engine === 'exploit' ||
+      engine === 'scan') &&
+    insecure
+  ) {
+    stdout.write(
+      '  Warning: TLS verification disabled by --insecure; use only with authorized targets.\n'
+    );
+  }
+  stdout.write('\n');
+
+  let result;
+  try {
+    result = await runDispatcher({
+      target,
+      plan: getStructuredPlan(),
+      agent,
+      statePath,
+      concurrency,
+      engine,
+      onEvent: (event) => {
+        const line = progressLine(event);
+        if (line) {
+          stdout.write(line);
+        }
+      }
+    });
+  } catch (error) {
+    stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+
+  const { state, statePath: resolvedStatePath, success } = result;
+  const counts = { completed: 0, failed: 0, blocked: 0 };
+  for (const step of Object.values(state.steps)) {
+    if (counts[step.status] !== undefined) {
+      counts[step.status] += 1;
+    }
+  }
+
+  stdout.write(sectionHeader('Results'));
+  stdout.write(
+    `Final counts: ${counts.completed} completed, ${counts.failed} failed, ${counts.blocked} blocked. ` +
+      `Findings: ${state.findings.length}.\n\n`
+  );
+  stdout.write(`${formatFindingsBySeverity(state.findings)}\n`);
+  if (Array.isArray(state.playbooks) && state.playbooks.length > 0) {
+    stdout.write(
+      `\nPlaybooks selected: ${state.playbooks.map((playbook) => playbook.id).join(', ')}\n`
+    );
+  }
+  stdout.write(sectionHeader('Plain-English results:'));
+  stdout.write(`${formatPlainEnglishResults(state)}\n`);
+  stdout.write(`\nState saved to: ${resolvedStatePath}\n`);
+  stdout.write('\nNext steps\n----------\n');
+  stdout.write('  - Review the findings above and confirm evidence in the saved state file.\n');
+  stdout.write('  - Remediate confirmed issues, then re-run with a fresh --state path.\n');
+
+  return success ? 0 : 1;
+}
+
+export { APPROVAL_PROMPT, NO_REQUESTS_STATEMENT, DEFAULT_STATE_PATH };

@@ -1,0 +1,119 @@
+# Revenant
+
+Authorized web application security assessment planner with an adaptive scan engine, verification loop, and plain-English results.
+
+> **Authorized-use only.** Use Revenant only on systems you own or have explicit written permission to test.
+
+## Quick start
+
+Requires Node.js 22 or newer. There are no external runtime dependencies. `openssl` is used only by the local HTTPS test fixture.
+
+```sh
+# Install the `revenant` command (no root required)
+./scripts/install.sh # npm link when available, else a ~/.local/bin symlink
+# Or create a ~/.local/bin launcher directly:
+revenant install     # no npm link required; add to PATH if prompted
+
+# Preview and approve an assessment plan
+revenant https://example.test
+
+# Example scan against a placeholder target
+revenant scan https://example.test --state /tmp/revenant-scan.json
+```
+
+Every run prints an eight-step plan preview and asks `Approve this plan? [y/N]`. Nothing is dispatched until you answer `y` or `yes`. Approvals are confirmed in the terminal; denial or EOF sends no requests and exits `1`.
+
+The eight plan steps are `scope`, `baseline`, `routes`, `transport`, `auth`, `authz`, `input`, and `report`. The dispatcher computes readiness from their dependency graph and runs independent branches in parallel up to `--concurrency`.
+
+## Commands
+
+Subcommands are friendly aliases for `--engine <name>`. Flags can appear before or after the subcommand.
+
+| Command | Flags | Meaning |
+| ------- | ----- | ------- |
+| `revenant <url>` | `[options]` | Default `ai` engine |
+| `revenant ai <url>` | `[options]` | Autonomous DeepSeek agent (default) |
+| `revenant deepseek <url>` | `[options]` | Alias for the `ai` engine |
+| `revenant web <url>` | `[options]` | Route discovery and playbook analysis |
+| `revenant exploit <url>` | `[options]` | Deterministic probes with proof and verification |
+| `revenant scan <url>` | `[options]` | Adaptive crawl, checks, and verification |
+| `revenant dummy <url>` | `[options]` | Explicit offline stub with synthetic findings |
+| `revenant install` | `[--dry-run]` | Install a launcher symlink in `~/.local/bin` |
+| `revenant help` | | Alias for `--help` |
+| `revenant version` | | Alias for `--version` |
+
+### Options
+
+| Option | Default | Meaning |
+| ------ | ------- | ------- |
+| `--engine <name>` | `ai` | `ai`, `deepseek`, `dummy`, `web`, `exploit`, or `scan` |
+| `--state <path>` | `/opt/revenant/state/revenant-state.json` | Shared JSON state file path |
+| `--concurrency <n>` | `3` | Maximum parallel steps, integer `1..8` |
+| `--insecure` | off | Allow self-signed TLS for `ai`, `deepseek`, `web`, `exploit`, or `scan` |
+| `--help` | | Show help and exit `0` |
+| `--version` | | Show version and exit `0` |
+
+Only `http://` and `https://` URLs without embedded credentials are accepted. Any `http://` or `https://` host is accepted by every engine; there is no built-in loopback or host allowlist.
+
+## Engines
+
+| Engine | What it does |
+| ------ | ------------ |
+| `ai` / `deepseek` | Runs a multi-turn DeepSeek tool loop with real `http_request` calls to any `http(s)` host and method. Findings are observed, non-synthetic, and stored with their evidence. Requires `DEEPSEEK_API_KEY`. |
+| `web` | Discovers routes/endpoints (OpenAPI/REST, GraphQL, WebSocket handshake, login) and selects assessment playbooks. Runs the AI loop too when a key is present. |
+| `exploit` | Runs deterministic probes (REST authz, SQLi, reflected XSS, GraphQL, WebSocket origin, synthetic credential check, cookie flags, security headers) with proof and independent second-request verification. Runs the AI loop too when a key is present. |
+| `scan` | Crawls same-origin pages, forms, query parameters, and script links, then checks reflected XSS, error-based SQLi, open redirects, security headers/cookie flags, and exposed sensitive files with verification. Runs the AI loop too when a key is present. |
+| `dummy` | Offline stub for exercising the dispatcher DAG; performs no network activity and returns explicit synthetic findings. |
+
+The AI engine has no default tool-call, timeout, response-size, request-body-size, or redirect cap. Optional environment caps are listed below. Deterministic engines use their own bounded request budgets for discovery and probes.
+
+## Output and state
+
+The CLI prints:
+
+- A short banner, target/origin summary, and the eight-step plan preview.
+- The single approval prompt: `Approve this plan? [y/N]`
+- Step progress lines and a results summary with final step counts.
+- Findings grouped by severity as a bullet list, selected playbooks, plain-English exploit results, and the saved state path.
+- A short "Next steps" hint after each completed run.
+
+State is written atomically as JSON with schema `revenant.state.v1` to `--state` (default `/opt/revenant/state/revenant-state.json`). It records target, engine, concurrency, plan steps, step statuses/summaries/findings, aggregated findings/playbooks/verifications, and ordered events. The state file contains no API keys; deterministic exploit findings redact password and cookie values, while autonomous AI evidence is stored as returned.
+
+Exit codes: `0` help/version or successful completed run; `1` plan denied/EOF or dispatch failure/blocked steps; `2` usage, target, or engine configuration error. Errors are concise and prefixed `Error:`.
+
+## Configuration
+
+Copy `.env.example` to `.env` and add your key locally. Never commit `.env`.
+
+```sh
+cp .env.example .env
+# Edit .env and set DEEPSEEK_API_KEY=...
+```
+
+| Variable | Purpose |
+| -------- | ------- |
+| `DEEPSEEK_API_KEY` | Required for `ai`/`deepseek`; optional for `web`/`exploit`/`scan`, which run the AI loop when set |
+| `DEEPSEEK_MODEL` / `REVENANT_MODEL` | Override the model (default `deepseek-chat`) |
+| `REVENANT_AI_MAX_TOOLS` | Optional maximum tool calls per AI scan (default unlimited) |
+| `REVENANT_AI_TIMEOUT_MS` | Optional request timeout in ms (`0` means none) |
+| `REVENANT_AI_MAX_RESPONSE_BYTES` | Optional response-size cap in bytes |
+| `REVENANT_AI_MAX_REQUEST_BODY_BYTES` / `REVENANT_AI_MAX_BODY_BYTES` | Optional request-body-size cap in bytes |
+| `REVENANT_AI_MAX_REDIRECTS` | Optional redirect-count cap |
+
+Environment values already set in the shell win over `.env` values.
+
+## Tests and proofs
+
+```sh
+npm test
+node --test
+node scripts/web-proof.mjs
+node scripts/exploit-proof.mjs
+bash -n scripts/install.sh
+```
+
+Tests use the built-in `node:test` runner and are offline. They use injectable fake `fetch` implementations, dummy agents, and a temporary local HTTPS fixture on `127.0.0.1`; they never contact external networks. Proof scripts exercise the deterministic web/exploit pipelines against that fixture. All documentation examples use placeholder hosts such as `https://example.test`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
