@@ -1,4 +1,4 @@
-export const VERSION = '0.6.1';
+export const VERSION = '1.0.0';
 
 export const BANNER =
   'Revenant — Authorized Web Application Security Assessment Planner\n' +
