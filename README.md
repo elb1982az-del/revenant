@@ -179,6 +179,16 @@ Tests use the built-in `node:test` runner and are offline by default. `npm test`
 
 `npm test` always stays offline; the live tests are skipped unless `REVENANT_LIVE_URL` is set. Point live mode only at a URL you own or have explicit written permission to test. Live mode runs the deterministic `web` pipeline and the adaptive `scan` checks (including verification requests) against that URL, with `DEEPSEEK_API_KEY` empty so no AI or external model requests are made.
 
+Simplest way to run the live suite against a target:
+
+```sh
+revenant test-live https://example.test
+# with self-signed/expired TLS:
+revenant test-live https://example.test --insecure
+```
+
+This spawns `node --test test/live.test.js` with `REVENANT_LIVE_URL` set to the URL (and `REVENANT_LIVE_INSECURE=1` when `--insecure` is given), inherits standard I/O, and forwards the test runner's exit code. You can also invoke the suite directly through npm:
+
 ```sh
 REVENANT_LIVE_URL=https://example.test npm run test:live
 # with self-signed/expired TLS:

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import {
@@ -40,6 +41,7 @@ export const USAGE = [
   'Usage: revenant <url> [options]',
   '       revenant <engine> <url> [options]',
   '       revenant report <state.json> [--out <file.html>]',
+  '       revenant test-live <url> [--insecure]',
   '       revenant install [--dry-run]',
   '       revenant help | version',
   '',
@@ -53,21 +55,23 @@ export const USAGE = [
   '  revenant exploit --insecure https://127.0.0.1:8443',
   '  revenant dummy https://example.test',
   '  revenant report state/revenant-state.json --out report.html',
+  '  revenant test-live https://example.test',
   '  revenant install --dry-run',
   '',
-  'Subcommand aliases (equivalent to --engine <name>), plus report:',
+  'Subcommand aliases (equivalent to --engine <name>), plus report and test-live:',
   '  ai, deepseek   Autonomous DeepSeek agent (ai is the default)',
   '  web            Route discovery and playbook analysis',
   '  exploit        Deterministic probes with proof and verification',
   '  scan           Adaptive crawl, checks, and verification',
   '  dummy          Explicit offline stub with synthetic findings',
   '  report         Render a self-contained HTML report from a state JSON file',
+  '  test-live      Run the live test suite against an authorized target URL',
   '',
   'Options:',
   '  --engine <name>       Engine: ai (default), deepseek, dummy, web, exploit, or scan',
   `  --state <path>        State file path (default: ${DEFAULT_STATE_PATH})`,
   '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
-  '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, or scan)',
+  '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, scan, or test-live)',
   '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
   '  --help                Show this help message and exit',
   '  --version             Show the version and exit',
@@ -551,6 +555,130 @@ async function runReport(argv, io) {
   return 0;
 }
 
+function parseTestLiveArguments(argv) {
+  let url = null;
+  let insecure = false;
+  let help = false;
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg === '--insecure') {
+      insecure = true;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      return { error: `unknown option: ${arg}` };
+    }
+    if (url !== null) {
+      return { error: 'expected exactly one target URL.' };
+    }
+    url = arg;
+  }
+
+  return { url, insecure, help };
+}
+
+async function runTestLive(argv, io) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const env = io.env ?? process.env;
+  const parsed = parseTestLiveArguments(argv);
+
+  if (parsed.error) {
+    stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+    return 2;
+  }
+
+  if (parsed.help) {
+    stdout.write(
+      'Usage: revenant test-live <url> [--insecure]\n\n' +
+        'Run the live test suite (test/live.test.js) against an authorized target URL.\n' +
+        'Sets REVENANT_LIVE_URL to the URL, and REVENANT_LIVE_INSECURE=1 with --insecure.\n'
+    );
+    return 0;
+  }
+
+  if (parsed.url === null) {
+    stderr.write(
+      'Error: missing URL for test-live.\nRun "revenant --help" for usage.\n'
+    );
+    return 2;
+  }
+
+  let target;
+  try {
+    target = validateTarget(parsed.url);
+  } catch (error) {
+    if (error instanceof TargetError) {
+      stderr.write(`Error: ${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const liveTestPath = path.join(repoRoot, 'test', 'live.test.js');
+  const childEnv = { ...env, REVENANT_LIVE_URL: parsed.url.trim() };
+  if (parsed.insecure) {
+    childEnv.REVENANT_LIVE_INSECURE = '1';
+  } else {
+    delete childEnv.REVENANT_LIVE_INSECURE;
+  }
+
+  const spawnFn = typeof io.spawn === 'function' ? io.spawn : spawn;
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (code) => {
+      if (!settled) {
+        settled = true;
+        resolve(code);
+      }
+    };
+
+    let child;
+    try {
+      child = spawnFn(process.execPath, ['--test', liveTestPath], {
+        stdio: 'inherit',
+        env: childEnv
+      });
+    } catch (error) {
+      stderr.write(
+        `Error: could not start live test suite: ${error instanceof Error ? error.message : String(error)}\n`
+      );
+      finish(1);
+      return;
+    }
+
+    if (!child || typeof child.on !== 'function') {
+      stderr.write('Error: could not start live test suite: invalid child process.\n');
+      finish(1);
+      return;
+    }
+
+    child.on('error', (error) => {
+      stderr.write(
+        `Error: could not start live test suite: ${error instanceof Error ? error.message : String(error)}\n`
+      );
+      finish(1);
+    });
+    child.on('close', (code, signal) => {
+      if (typeof code === 'number') {
+        finish(code);
+      } else {
+        if (signal) {
+          stderr.write(`Error: live test suite terminated by signal ${signal}.\n`);
+        }
+        finish(1);
+      }
+    });
+  });
+}
+
 function mergeAgentResults(deterministicResult, aiResult) {
   const deterministic =
     deterministicResult && typeof deterministicResult === 'object'
@@ -655,6 +783,10 @@ export async function run(argv, io = {}) {
 
   if (argv.length > 0 && argv[0] === 'install') {
     return runInstall(argv.slice(1), { ...io, stdout, stderr, env });
+  }
+
+  if (argv.length > 0 && argv[0] === 'test-live') {
+    return runTestLive(argv.slice(1), { ...io, stdout, stderr, env });
   }
 
   if (argv.length === 0) {
