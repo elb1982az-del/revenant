@@ -103,7 +103,78 @@ function normalizeAgentResult(result, stepId) {
     });
   }
 
-  return { summary, findings, playbooks, verifications };
+  let aiTrace;
+  const rawTrace = Array.isArray(result.aiTrace)
+    ? result.aiTrace
+    : Array.isArray(result.trace)
+      ? result.trace
+      : null;
+  if (rawTrace) {
+    aiTrace = rawTrace
+      .filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))
+      .map((entry) => ({ ...entry }));
+  }
+
+  let telemetry;
+  if (
+    result.telemetry !== undefined &&
+    result.telemetry !== null &&
+    typeof result.telemetry === 'object' &&
+    !Array.isArray(result.telemetry)
+  ) {
+    telemetry = { ...result.telemetry };
+  }
+
+  return {
+    summary,
+    findings,
+    playbooks,
+    verifications,
+    ...(aiTrace !== undefined ? { aiTrace } : {}),
+    ...(telemetry !== undefined ? { telemetry } : {})
+  };
+}
+
+function isHostTarget(target) {
+  return Boolean(
+    target &&
+      typeof target === 'object' &&
+      (target.kind === 'host' ||
+        (typeof target.host === 'string' &&
+          typeof target.url !== 'string' &&
+          typeof target.origin !== 'string'))
+  );
+}
+
+function snapshotTarget(target) {
+  if (isHostTarget(target)) {
+    return {
+      kind: 'host',
+      host: target.host,
+      port: target.port ?? null,
+      cidr: target.cidr ?? null,
+      raw: target.raw ?? target.host
+    };
+  }
+  return {
+    kind: target.kind ?? 'url',
+    url: target.url,
+    origin: target.origin,
+    ...(typeof target.protocol === 'string' ? { protocol: target.protocol } : {})
+  };
+}
+
+function contextTarget(snapshot) {
+  if (snapshot.kind === 'host') {
+    return {
+      kind: 'host',
+      host: snapshot.host,
+      port: snapshot.port,
+      cidr: snapshot.cidr,
+      raw: snapshot.raw
+    };
+  }
+  return { url: snapshot.url, origin: snapshot.origin };
 }
 
 /**
@@ -125,8 +196,17 @@ export async function runDispatcher({
   if (typeof agent !== 'function') {
     throw new TypeError('A dispatcher agent function is required.');
   }
-  if (!target || typeof target.url !== 'string' || typeof target.origin !== 'string') {
-    throw new TypeError('A validated target with url and origin is required.');
+  const hostTarget = isHostTarget(target);
+  if (
+    !target ||
+    typeof target !== 'object' ||
+    (hostTarget
+      ? typeof target.host !== 'string' || target.host.trim() === ''
+      : typeof target.url !== 'string' || typeof target.origin !== 'string')
+  ) {
+    throw new TypeError(
+      'A validated target with url and origin, or a host target, is required.'
+    );
   }
 
   const timestamp = normalizeNow(now);
@@ -143,7 +223,7 @@ export async function runDispatcher({
   const state = {
     schema: STATE_SCHEMA,
     runId: randomUUID(),
-    target: { url: target.url, origin: target.origin },
+    target: snapshotTarget(target),
     engine,
     concurrency: maxConcurrency,
     createdAt,
@@ -160,7 +240,9 @@ export async function runDispatcher({
     findings: [],
     playbooks: [],
     verifications: [],
-    events: []
+    events: [],
+    aiTrace: [],
+    aiTelemetry: null
   };
 
   for (const step of planSteps) {
@@ -174,6 +256,8 @@ export async function runDispatcher({
       findings: [],
       playbooks: [],
       verifications: [],
+      aiTrace: [],
+      telemetry: null,
       error: null,
       prerequisites: []
     };
@@ -285,7 +369,7 @@ export async function runDispatcher({
     });
 
     return {
-      target: { url: state.target.url, origin: state.target.origin },
+      target: contextTarget(state.target),
       step: {
         id: step.id,
         title: step.title,
@@ -314,6 +398,8 @@ export async function runDispatcher({
     stepState.findings = [];
     stepState.playbooks = [];
     stepState.verifications = [];
+    stepState.aiTrace = [];
+    stepState.telemetry = null;
     stepState.error = null;
     stepState.prerequisites = context.prerequisites.map((prerequisite) => ({
       ...prerequisite,
@@ -335,9 +421,32 @@ export async function runDispatcher({
         stepState.findings = normalized.findings;
         stepState.playbooks = normalized.playbooks;
         stepState.verifications = normalized.verifications;
+        if (normalized.aiTrace !== undefined) {
+          stepState.aiTrace = normalized.aiTrace.map((entry) => ({
+            ...entry,
+            stepId
+          }));
+          for (const entry of normalized.aiTrace) {
+            state.aiTrace.push({ ...entry, stepId });
+          }
+          if (state.aiTrace.length > 200) {
+            state.aiTrace = state.aiTrace.slice(-200);
+          }
+        }
+        if (normalized.telemetry !== undefined) {
+          stepState.telemetry = { ...normalized.telemetry };
+          state.aiTelemetry = { ...normalized.telemetry, stepId };
+        }
         stepState.error = null;
         setPlanStepStatus(stepId, 'completed');
         for (const finding of normalized.findings) {
+          if (
+            typeof finding.id === 'string' &&
+            finding.id !== '' &&
+            state.findings.some((existing) => existing.id === finding.id)
+          ) {
+            continue;
+          }
           state.findings.push({
             ...finding,
             stepId,

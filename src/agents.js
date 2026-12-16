@@ -1,3 +1,5 @@
+import { createNetworkReconAgent, createNetworkReportAgent } from './net/recon.js';
+
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 
@@ -21,8 +23,16 @@ function delay(ms) {
 /**
  * Offline dummy agent stub. Performs no network activity at all.
  */
-export function createDummyAgent({ delayMs = 0 } = {}) {
+export function createDummyAgent({ delayMs = 0, networkReconAgent, networkReportAgent } = {}) {
   const waitMs = Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 0;
+  const networkRoute =
+    typeof networkReconAgent === 'function'
+      ? networkReconAgent
+      : createNetworkReconAgent();
+  const networkReport =
+    typeof networkReportAgent === 'function'
+      ? networkReportAgent
+      : createNetworkReportAgent();
 
   return async function dummyAgent(context) {
     if (waitMs > 0) {
@@ -37,8 +47,25 @@ export function createDummyAgent({ delayMs = 0 } = {}) {
     const stepId = typeof step.id === 'string' && step.id ? step.id : 'step';
     const stepTitle =
       typeof step.title === 'string' && step.title ? step.title : stepId;
+    const isHostTarget =
+      target.kind === 'host' ||
+      (typeof target.host === 'string' &&
+        typeof target.url !== 'string' &&
+        typeof target.origin !== 'string');
+    if (isHostTarget) {
+      if (stepId === 'routes') {
+        return networkRoute(context);
+      }
+      if (stepId === 'report') {
+        return networkReport(context);
+      }
+    }
     const targetUrl =
-      typeof target.url === 'string' && target.url ? target.url : 'the target';
+      typeof target.url === 'string' && target.url
+        ? target.url
+        : typeof target.host === 'string' && target.host
+          ? target.raw || target.host
+          : 'the target';
 
     return {
       summary: `Synthetic offline stub summary for ${stepId} (${stepTitle}) on ${targetUrl}; no network activity was performed.`,

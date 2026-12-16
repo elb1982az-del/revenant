@@ -6,6 +6,13 @@ import {
 } from '../agents.js';
 import { rawRequest as defaultRawRequest } from './http.js';
 import { createDiscoveryAgent } from './scanner.js';
+import {
+  portScan as defaultPortScan,
+  dnsLookup as defaultDnsLookup,
+  networkRecon,
+  createNetworkReportAgent,
+  NETWORK_SCAN_TYPES
+} from '../net/recon.js';
 
 export const DEFAULT_MAX_TOOL_CALLS = Infinity;
 export const AI_HTTP_TIMEOUT_MS = 0;
@@ -14,7 +21,7 @@ export const AI_MAX_REQUEST_BODY_BYTES = Infinity;
 export const AI_MAX_REDIRECTS = Infinity;
 
 export const AI_SYSTEM_PROMPT =
-  'You are an autonomous web application security assessment agent authorized to test the target. Use the provided tools to make real HTTP requests and find real vulnerabilities (injection, XSS, auth bypass/IDOR, exposed secrets/files, misconfiguration, security headers/cookies, open redirects, etc.). Report only findings supported by actual tool output; include exact evidence. Do not mark findings synthetic. Explore the target, test its parameters, forms, and endpoints with the tools, and call finish_scan when done.';
+  'You are an autonomous web application security assessment agent authorized to test the target. Use the provided tools to make real HTTP requests and find real vulnerabilities (injection, XSS, auth bypass/IDOR, exposed secrets/files, misconfiguration, security headers/cookies, open redirects, etc.). For host, IP, or CIDR network targets also use network_scan and dns_lookup to observe DNS records, open ports, and services. Report only findings supported by actual tool output; include exact evidence. Do not mark findings synthetic. Explore the target, test its parameters, forms, and endpoints with the tools, and call finish_scan when done.';
 
 const AI_TOOLS = [
   {
@@ -45,6 +52,45 @@ const AI_TOOLS = [
           }
         },
         required: ['url']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'network_scan',
+      description:
+        'Run a bounded nmap scan via execFile against a host, IP, or CIDR and return observed open ports/services as findings. Defaults to the target host.',
+      parameters: {
+        type: 'object',
+        properties: {
+          host: {
+            type: 'string',
+            description: 'Host, IP, or CIDR to scan. Defaults to the target host.'
+          },
+          scan_type: {
+            type: 'string',
+            enum: Object.keys(NETWORK_SCAN_TYPES),
+            description: 'Scan profile: quick, standard, full, or stealth. Defaults to quick.'
+          }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'dns_lookup',
+      description:
+        'Resolve DNS records for a host using dig when available (falling back to dns.promises) and return observed record findings. Defaults to the target host.',
+      parameters: {
+        type: 'object',
+        properties: {
+          host: {
+            type: 'string',
+            description: 'Hostname to resolve. Defaults to the target host.'
+          }
+        }
       }
     }
   },
@@ -393,6 +439,13 @@ export function createAiReportAgent({
   maxBodyBytes,
   maxRedirects,
   httpRequestImpl,
+  toolConcurrency,
+  portScanImpl,
+  dnsLookupImpl,
+  networkScanImpl,
+  execFileImpl,
+  dnsPromises,
+  now,
   env
 } = {}) {
   if (typeof apiKey !== 'string' || apiKey.trim() === '') {
@@ -424,6 +477,14 @@ export function createAiReportAgent({
     maxIterations,
     Infinity
   );
+  const rawToolConcurrency = normalizePositiveInt(
+    toolConcurrency ?? readEnvValue(env, 'REVENANT_AI_TOOL_CONCURRENCY'),
+    4
+  );
+  const effectiveToolConcurrency = Math.max(
+    1,
+    Math.min(8, Number.isFinite(rawToolConcurrency) ? rawToolConcurrency : 8)
+  );
   const envTimeout = readEnvValue(env, 'REVENANT_AI_TIMEOUT_MS');
   const envMaxBytes = readEnvValue(env, 'REVENANT_AI_MAX_RESPONSE_BYTES');
   const envMaxBodyBytes =
@@ -449,12 +510,31 @@ export function createAiReportAgent({
   const httpRequest =
     typeof httpRequestImpl === 'function' ? httpRequestImpl : defaultRawRequest;
 
-  async function callModel(messages) {
+  const nowMs =
+    typeof now === 'function'
+      ? () => {
+          const value = now();
+          if (typeof value === 'number') {
+            return value;
+          }
+          if (value instanceof Date) {
+            return value.getTime();
+          }
+          if (typeof value === 'string') {
+            const parsed = Date.parse(value);
+            return Number.isNaN(parsed) ? Date.now() : parsed;
+          }
+          return Date.now();
+        }
+      : () => Date.now();
+  const startedAtMs = nowMs();
+
+  async function callModel(messages, { toolChoice = 'auto' } = {}) {
     const body = {
       model: selectedModel,
       messages,
       tools: AI_TOOLS,
-      tool_choice: 'auto',
+      tool_choice: toolChoice,
       temperature: 0.2
     };
 
@@ -491,11 +571,32 @@ export function createAiReportAgent({
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
       throw new Error('DeepSeek response did not include a message.');
     }
-    return message;
+    return { message, usage: data?.usage ?? null };
   }
 
   return async function aiReportAgent(context) {
     const rawTarget = context?.target ?? {};
+    const isHostContext =
+      rawTarget.kind === 'host' ||
+      (typeof rawTarget.host === 'string' &&
+        typeof rawTarget.url !== 'string' &&
+        typeof rawTarget.origin !== 'string');
+
+    if (isHostContext) {
+      const networkReport = createNetworkReportAgent();
+      const result = await networkReport(context);
+      return {
+        ...result,
+        aiTrace: [],
+        telemetry: {
+          iterations: 0,
+          toolCalls: 0,
+          elapsedMs: Math.max(0, nowMs() - startedAtMs),
+          tokens: { prompt: 0, completion: 0, total: 0 }
+        }
+      };
+    }
+
     let targetUrl;
     let targetOrigin;
     try {
@@ -510,6 +611,13 @@ export function createAiReportAgent({
       targetUrl = parsed.href;
     } catch {
       throw new Error('AI report agent requires a valid target URL or origin.');
+    }
+
+    let defaultTargetHost = '';
+    try {
+      defaultTargetHost = new URL(targetUrl).hostname.replace(/^\[|\]$/g, '');
+    } catch {
+      defaultTargetHost = '';
     }
 
     const discoveredSurface = collectSurfaceFindings(context);
@@ -527,8 +635,56 @@ export function createAiReportAgent({
     let toolCallsUsed = 0;
     let iterations = 0;
     let finished = false;
+    let finishScanCalled = false;
+    let finalizationCalled = false;
     let finishSummary = '';
     let finalFindings = [];
+    const aiTrace = [];
+    const traceLimit = 200;
+    const tokenTotals = { prompt: 0, completion: 0, total: 0 };
+    const stepId =
+      typeof context?.step?.id === 'string' && context.step.id !== ''
+        ? context.step.id
+        : undefined;
+
+    const elapsedMs = () => Math.max(0, nowMs() - startedAtMs);
+
+    function pushTrace(entry) {
+      aiTrace.push({
+        at: new Date(nowMs()).toISOString(),
+        ...(stepId ? { stepId } : {}),
+        ...entry
+      });
+      if (aiTrace.length > traceLimit) {
+        aiTrace.splice(0, aiTrace.length - traceLimit);
+      }
+    }
+
+    function truncateText(value, max) {
+      const text = String(value ?? '');
+      if (text.length <= max) {
+        return text;
+      }
+      return `${text.slice(0, Math.max(0, max - 3))}...`;
+    }
+
+    function accumulateUsage(usage) {
+      if (!usage || typeof usage !== 'object') {
+        return;
+      }
+      const prompt = Number.isFinite(usage.prompt_tokens)
+        ? usage.prompt_tokens
+        : 0;
+      const completion = Number.isFinite(usage.completion_tokens)
+        ? usage.completion_tokens
+        : 0;
+      const total = Number.isFinite(usage.total_tokens)
+        ? usage.total_tokens
+        : prompt + completion;
+      tokenTotals.prompt += prompt;
+      tokenTotals.completion += completion;
+      tokenTotals.total += total;
+    }
 
     async function executeHttpRequest(args) {
       if (!args || typeof args !== 'object' || Array.isArray(args)) {
@@ -630,18 +786,299 @@ export function createAiReportAgent({
       };
     }
 
+    function resolveToolHost(value) {
+      if (value === undefined || value === null || value === '') {
+        return defaultTargetHost;
+      }
+      if (typeof value !== 'string') {
+        return null;
+      }
+      return value.trim();
+    }
+
+    async function executeNetworkScan(args) {
+      if (!args || typeof args !== 'object' || Array.isArray(args)) {
+        return { error: 'network_scan arguments must be an object.' };
+      }
+      const host = resolveToolHost(args.host);
+      if (!host) {
+        return { error: 'network_scan requires a valid host string.' };
+      }
+      const scanTypeRaw =
+        args.scan_type ?? args.scanType ?? 'quick';
+      const scanType =
+        typeof scanTypeRaw === 'string' && scanTypeRaw.trim() !== ''
+          ? scanTypeRaw.trim().toLowerCase()
+          : 'quick';
+      if (!NETWORK_SCAN_TYPES[scanType]) {
+        return {
+          error: `Unknown scan type: ${scanType} (expected quick, standard, full, or stealth).`
+        };
+      }
+      const options = {
+        scanType,
+        ...(typeof execFileImpl === 'function' ? { execFileImpl } : {})
+      };
+      let result;
+      try {
+        if (typeof networkScanImpl === 'function') {
+          result = await networkScanImpl(host, options);
+        } else if (typeof portScanImpl === 'function') {
+          result = await portScanImpl(host, options);
+        } else {
+          result = await defaultPortScan(host, options);
+        }
+      } catch (error) {
+        return {
+          host,
+          scanType,
+          available: false,
+          findings: [],
+          error: error instanceof Error ? error.message : String(error)
+        };
+      }
+      const output = typeof result?.output === 'string' ? result.output : '';
+      return {
+        host: typeof result?.host === 'string' ? result.host : host,
+        scanType: typeof result?.scanType === 'string' ? result.scanType : scanType,
+        available: result?.available !== false,
+        error: typeof result?.error === 'string' ? result.error : null,
+        findings: Array.isArray(result?.findings) ? result.findings : [],
+        output: truncateText(output, 4000)
+      };
+    }
+
+    async function executeDnsLookup(args) {
+      if (!args || typeof args !== 'object' || Array.isArray(args)) {
+        return { error: 'dns_lookup arguments must be an object.' };
+      }
+      const host = resolveToolHost(args.host);
+      if (!host) {
+        return { error: 'dns_lookup requires a valid host string.' };
+      }
+      const options = {
+        ...(typeof execFileImpl === 'function' ? { execFileImpl } : {}),
+        ...(dnsPromises !== undefined ? { dnsPromises } : {})
+      };
+      let result;
+      try {
+        if (typeof dnsLookupImpl === 'function') {
+          result = await dnsLookupImpl(host, options);
+        } else {
+          result = await defaultDnsLookup(host, options);
+        }
+      } catch (error) {
+        return {
+          host,
+          available: false,
+          records: [],
+          findings: [],
+          error: error instanceof Error ? error.message : String(error)
+        };
+      }
+      return {
+        host: typeof result?.host === 'string' ? result.host : host,
+        available: result?.available !== false,
+        records: Array.isArray(result?.records) ? result.records : [],
+        findings: Array.isArray(result?.findings) ? result.findings : [],
+        error: typeof result?.error === 'string' ? result.error : null
+      };
+    }
+
+    async function runToolBatch(toolCalls, iteration) {
+      const slots = [];
+      let skipped = false;
+      for (const toolCall of toolCalls) {
+        const name =
+          typeof toolCall.function?.name === 'string'
+            ? toolCall.function.name
+            : typeof toolCall.name === 'string'
+              ? toolCall.name
+              : '';
+        if (name !== 'finish_scan' && toolCallsUsed >= effectiveMaxToolCalls) {
+          skipped = true;
+          break;
+        }
+        const args = parseToolCallArguments(toolCall);
+        if (name !== 'finish_scan') {
+          toolCallsUsed += 1;
+        }
+        const callId =
+          typeof toolCall.id === 'string' && toolCall.id !== ''
+            ? toolCall.id
+            : `call-${toolCallsUsed}`;
+        slots.push({
+          tc: toolCall,
+          name,
+          args,
+          callId,
+          argsPreview: truncateText(
+            args === null
+              ? '<invalid JSON>'
+              : redactSensitiveText(JSON.stringify(args)),
+            240
+          )
+        });
+      }
+
+      const results = new Array(slots.length);
+      let nextIndex = 0;
+
+      async function worker() {
+        while (true) {
+          const index = nextIndex;
+          nextIndex += 1;
+          if (index >= slots.length) {
+            return;
+          }
+          const slot = slots[index];
+          const startMs = nowMs();
+          pushTrace({
+            type: 'tool_call',
+            iteration,
+            tool: slot.name,
+            name: slot.name,
+            callId: slot.callId,
+            args: slot.argsPreview,
+            argsTruncated: slot.argsPreview.endsWith('...')
+          });
+
+          let result;
+          let finishOk = false;
+          try {
+            if (slot.args === null) {
+              result = { error: 'Invalid JSON tool arguments.' };
+            } else if (slot.name === 'http_request') {
+              result = await executeHttpRequest(slot.args);
+            } else if (slot.name === 'finish_scan') {
+              const outcome = executeFinishScan(slot.args);
+              result = outcome.result;
+              finishOk = outcome.ok;
+            } else if (slot.name === 'network_scan') {
+              result = await executeNetworkScan(slot.args);
+            } else if (slot.name === 'dns_lookup') {
+              result = await executeDnsLookup(slot.args);
+            } else {
+              result = { error: `Unknown tool: ${slot.name || '(missing name)'}` };
+            }
+          } catch (error) {
+            result = {
+              error: error instanceof Error ? error.message : String(error)
+            };
+          }
+
+          let serialized;
+          try {
+            serialized = JSON.stringify(result);
+          } catch {
+            serialized = String(result);
+          }
+          if (serialized === undefined) {
+            serialized = 'null';
+          }
+          const status =
+            result &&
+            typeof result === 'object' &&
+            typeof result.error === 'string' &&
+            result.error !== ''
+              ? 'error'
+              : 'ok';
+          pushTrace({
+            type: 'tool_result',
+            iteration,
+            tool: slot.name,
+            name: slot.name,
+            callId: slot.callId,
+            status,
+            durationMs: Math.max(0, nowMs() - startMs),
+            resultPreview: truncateText(
+              redactSensitiveText(serialized),
+              300
+            ),
+            resultTruncated: serialized.length > 300
+          });
+
+          results[index] = { slot, result, finishOk };
+        }
+      }
+
+      const workerCount = Math.min(effectiveToolConcurrency, slots.length);
+      const workers = [];
+      for (let index = 0; index < workerCount; index += 1) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+
+      for (const entry of results) {
+        if (!entry) {
+          continue;
+        }
+        const { slot, result, finishOk } = entry;
+        if (slot.name === 'finish_scan' && finishOk) {
+          finishScanCalled = true;
+          finished = true;
+        }
+        messages.push({
+          role: 'tool',
+          tool_call_id: slot.callId,
+          ...(slot.name !== '' ? { name: slot.name } : {}),
+          content: JSON.stringify(result)
+        });
+      }
+      return { skipped };
+    }
+
+    function parseContentFindings(content) {
+      if (typeof content !== 'string' || content.trim() === '') {
+        return false;
+      }
+      try {
+        const parsed = JSON.parse(content);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          Array.isArray(parsed.findings)
+        ) {
+          const rawFindings = parsed.findings.filter(
+            (finding) =>
+              finding && typeof finding === 'object' && !Array.isArray(finding)
+          );
+          finalFindings = rawFindings.map((finding, index) =>
+            normalizeFinding(finding, targetUrl, targetOrigin, index)
+          );
+          finishSummary =
+            typeof parsed.summary === 'string' ? parsed.summary : content;
+          finished = true;
+          return true;
+        }
+      } catch {
+        // Treat non-JSON content as a plain summary below.
+      }
+      return false;
+    }
+
     while (
       !finished &&
       toolCallsUsed < effectiveMaxToolCalls &&
       iterations < effectiveMaxIterations
     ) {
       iterations += 1;
-      const message = await callModel(messages);
+      const { message, usage } = await callModel(messages);
+      accumulateUsage(usage);
       const toolCalls = Array.isArray(message.tool_calls)
         ? message.tool_calls.filter(
             (toolCall) => toolCall && typeof toolCall === 'object'
           )
         : [];
+
+      pushTrace({
+        type: 'agent_step',
+        iteration: iterations,
+        phase: 'model_response',
+        toolCallCount: toolCalls.length,
+        elapsedMs: elapsedMs()
+      });
 
       const assistantMessage = {
         role: 'assistant',
@@ -656,82 +1093,126 @@ export function createAiReportAgent({
         const content =
           typeof message.content === 'string' ? message.content.trim() : '';
         if (content !== '') {
-          try {
-            const parsed = JSON.parse(content);
-            if (
-              parsed &&
-              typeof parsed === 'object' &&
-              Array.isArray(parsed.findings)
-            ) {
-              const rawFindings = parsed.findings.filter(
-                (finding) =>
-                  finding && typeof finding === 'object' && !Array.isArray(finding)
-              );
-              finalFindings = rawFindings.map((finding, index) =>
-                normalizeFinding(finding, targetUrl, targetOrigin, index)
-              );
-              finishSummary =
-                typeof parsed.summary === 'string' ? parsed.summary : content;
-              finished = true;
-              break;
-            }
-          } catch {
-            // Treat non-JSON content as a plain summary below.
-          }
-          finishSummary = content;
-        }
-        finished = true;
-        break;
-      }
-
-      let skippedForBudget = false;
-      for (const toolCall of toolCalls) {
-        if (toolCallsUsed >= effectiveMaxToolCalls) {
-          skippedForBudget = true;
-          break;
-        }
-
-        const name =
-          typeof toolCall.function?.name === 'string'
-            ? toolCall.function.name
-            : typeof toolCall.name === 'string'
-              ? toolCall.name
-              : '';
-        const args = parseToolCallArguments(toolCall);
-        toolCallsUsed += 1;
-
-        let result;
-        if (args === null) {
-          result = { error: 'Invalid JSON tool arguments.' };
-        } else if (name === 'http_request') {
-          result = await executeHttpRequest(args);
-        } else if (name === 'finish_scan') {
-          const outcome = executeFinishScan(args);
-          result = outcome.result;
-          if (outcome.ok) {
+          if (!parseContentFindings(content)) {
+            finishSummary = content;
             finished = true;
           }
         } else {
-          result = { error: `Unknown tool: ${name || '(missing name)'}` };
+          finished = true;
         }
-
-        messages.push({
-          role: 'tool',
-          tool_call_id:
-            typeof toolCall.id === 'string' && toolCall.id !== ''
-              ? toolCall.id
-              : `call-${toolCallsUsed}`,
-          ...(name !== '' ? { name } : {}),
-          content: JSON.stringify(result)
-        });
-
-        if (finished) {
-          break;
-        }
+        break;
       }
 
-      if (finished || skippedForBudget) {
+      const { skipped } = await runToolBatch(toolCalls, iterations);
+      if (finished || skipped) {
         break;
+      }
+    }
+
+    if (!finishScanCalled) {
+      finalizationCalled = true;
+      const finalMessages = [
+        ...messages,
+        {
+          role: 'user',
+          content:
+            'Provide your final result now by calling finish_scan with a concise summary and the observed findings.'
+        }
+      ];
+      pushTrace({
+        type: 'agent_step',
+        iteration: iterations + 1,
+        phase: 'finalization',
+        elapsedMs: elapsedMs()
+      });
+      try {
+        const { message, usage } = await callModel(finalMessages, {
+          toolChoice: { type: 'function', function: { name: 'finish_scan' } }
+        });
+        accumulateUsage(usage);
+        const toolCalls = Array.isArray(message.tool_calls)
+          ? message.tool_calls.filter(
+              (toolCall) => toolCall && typeof toolCall === 'object'
+            )
+          : [];
+        const finishCall = toolCalls.find((toolCall) => {
+          const name =
+            typeof toolCall.function?.name === 'string'
+              ? toolCall.function.name
+              : typeof toolCall.name === 'string'
+                ? toolCall.name
+                : '';
+          return name === 'finish_scan';
+        });
+        let handled = false;
+        if (finishCall) {
+          const args = parseToolCallArguments(finishCall);
+          pushTrace({
+            type: 'tool_call',
+            iteration: iterations + 1,
+            phase: 'finalization',
+            tool: 'finish_scan',
+            name: 'finish_scan',
+            callId:
+              typeof finishCall.id === 'string' && finishCall.id !== ''
+                ? finishCall.id
+                : 'call-final-finish',
+            args: truncateText(
+              args === null
+                ? '<invalid JSON>'
+                : redactSensitiveText(JSON.stringify(args)),
+              240
+            ),
+            argsTruncated: false
+          });
+          if (args !== null) {
+            const outcome = executeFinishScan(args);
+            pushTrace({
+              type: 'tool_result',
+              iteration: iterations + 1,
+              phase: 'finalization',
+              tool: 'finish_scan',
+              name: 'finish_scan',
+              callId:
+                typeof finishCall.id === 'string' && finishCall.id !== ''
+                  ? finishCall.id
+                  : 'call-final-finish',
+              status: outcome.ok ? 'ok' : 'error',
+              durationMs: 0,
+              resultPreview: truncateText(JSON.stringify(outcome.result), 300),
+              resultTruncated: false
+            });
+            if (outcome.ok) {
+              finishScanCalled = true;
+              finished = true;
+              handled = true;
+            }
+          }
+        }
+        if (!handled) {
+          const content =
+            typeof message.content === 'string' ? message.content.trim() : '';
+          if (content !== '') {
+            if (!parseContentFindings(content) && finishSummary.trim() === '') {
+              finishSummary = content;
+            }
+          }
+        }
+        pushTrace({
+          type: 'agent_step',
+          iteration: iterations + 1,
+          phase: 'finalization_complete',
+          handled,
+          elapsedMs: elapsedMs()
+        });
+      } catch (error) {
+        pushTrace({
+          type: 'agent_step',
+          iteration: iterations + 1,
+          phase: 'finalization_error',
+          error: error instanceof Error ? error.message : String(error),
+          elapsedMs: elapsedMs()
+        });
       }
     }
 
@@ -751,7 +1232,21 @@ export function createAiReportAgent({
     return {
       summary,
       findings: finalFindings,
-      verifications: []
+      verifications: [],
+      aiTrace,
+      telemetry: {
+        iterations,
+        toolCalls: toolCallsUsed,
+        elapsedMs: elapsedMs(),
+        tokens: {
+          prompt: tokenTotals.prompt,
+          completion: tokenTotals.completion,
+          total: tokenTotals.total
+        },
+        toolConcurrency: effectiveToolConcurrency,
+        finalizationCalled,
+        finished
+      }
     };
   };
 }
@@ -772,6 +1267,15 @@ export function createAiEngine({
   reportAgent,
   fallbackAgent,
   httpRequestImpl,
+  toolConcurrency,
+  portScanImpl,
+  dnsLookupImpl,
+  networkScanImpl,
+  execFileImpl,
+  dnsPromises,
+  networkReconAgent,
+  networkReportAgent,
+  now,
   env
 } = {}) {
   if (typeof apiKey !== 'string' || apiKey.trim() === '') {
@@ -823,14 +1327,50 @@ export function createAiEngine({
           maxBodyBytes,
           maxRedirects,
           httpRequestImpl,
+          toolConcurrency,
+          portScanImpl,
+          dnsLookupImpl,
+          networkScanImpl,
+          execFileImpl,
+          dnsPromises,
+          now,
           env
         });
+  const networkRoute =
+    typeof networkReconAgent === 'function'
+      ? networkReconAgent
+      : async (context) => {
+          const result = await networkRecon(context?.target ?? {}, {
+            ...(typeof execFileImpl === 'function' ? { execFileImpl } : {}),
+            ...(typeof dnsPromises !== 'undefined' ? { dnsPromises } : {})
+          });
+          return { summary: result.summary, findings: result.findings };
+        };
+  const networkReport =
+    typeof networkReportAgent === 'function'
+      ? networkReportAgent
+      : createNetworkReportAgent();
 
   const fallback =
     typeof fallbackAgent === 'function' ? fallbackAgent : createDummyAgent();
 
   return async function aiEngineAgent(context) {
     const stepId = context?.step?.id;
+    const rawTarget = context?.target ?? {};
+    const isHostTarget =
+      rawTarget.kind === 'host' ||
+      (typeof rawTarget.host === 'string' &&
+        typeof rawTarget.url !== 'string' &&
+        typeof rawTarget.origin !== 'string');
+    if (isHostTarget) {
+      if (stepId === 'routes') {
+        return networkRoute(context);
+      }
+      if (stepId === 'report') {
+        return networkReport(context);
+      }
+      return fallback(context);
+    }
     if (stepId === 'routes') {
       return discovery(context);
     }

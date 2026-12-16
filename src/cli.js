@@ -27,6 +27,7 @@ import { formatPlainEnglishResults } from './web/plain-english.js';
 import { DEFAULT_STATE_PATH, runDispatcher } from './dispatcher.js';
 import { loadEnv } from './env.js';
 import { generateReportHtml, validateReportState } from './report.js';
+import { runMenu, showStatus } from './menu.js';
 
 export const ENGINE_ALIASES = new Set([
   'ai',
@@ -38,32 +39,42 @@ export const ENGINE_ALIASES = new Set([
 ]);
 
 export const USAGE = [
-  'Usage: revenant <url> [options]',
-  '       revenant <engine> <url> [options]',
+  'Usage: revenant <target> [options]',
+  '       revenant <engine> <target> [options]',
+  '       revenant menu | dashboard',
+  '       revenant status [--state <path>]',
+  '       revenant dashboard --once [--state <path>]',
   '       revenant report <state.json> [--out <file.html>]',
   '       revenant test-live <url> [--insecure]',
   '       revenant install [--dry-run]',
   '       revenant help | version',
   '',
   'Preview a plain-English assessment plan for an authorized target and ask for',
-  'approval before dispatching work. Only http:// and https:// URLs without',
-  'credentials are accepted.',
+  'approval before dispatching work. Targets may be http:// or https:// URLs',
+  'without credentials, or bare hostnames, IPv4/IPv6 addresses, and CIDR ranges',
+  'with optional :port. There is no built-in host or loopback allowlist.',
   '',
   'Quick start:',
   '  revenant https://example.test',
   '  revenant scan https://example.test',
-  '  revenant exploit --insecure https://127.0.0.1:8443',
-  '  revenant dummy https://example.test',
+  '  revenant dummy 192.0.2.10',
+  '  revenant dummy 192.0.2.0/29',
+  '  revenant exploit --insecure https://example.test',
+  '  revenant menu',
+  '  revenant status --state /tmp/revenant-state.json',
   '  revenant report state/revenant-state.json --out report.html',
   '  revenant test-live https://example.test',
   '  revenant install --dry-run',
   '',
-  'Subcommand aliases (equivalent to --engine <name>), plus report and test-live:',
+  'Subcommand aliases (equivalent to --engine <name>), plus management commands:',
   '  ai, deepseek   Autonomous DeepSeek agent (ai is the default)',
   '  web            Route discovery and playbook analysis',
   '  exploit        Deterministic probes with proof and verification',
   '  scan           Adaptive crawl, checks, and verification',
   '  dummy          Explicit offline stub with synthetic findings',
+  '  menu           Interactive management menu (alias: dashboard)',
+  '  dashboard      Interactive menu, or --once for a one-shot status dashboard',
+  '  status         One-shot management dashboard for a state file or active op',
   '  report         Render a self-contained HTML report from a state JSON file',
   '  test-live      Run the live test suite against an authorized target URL',
   '',
@@ -83,13 +94,18 @@ export const USAGE = [
   '  scan           Same-origin adaptive scan with verified checks.',
   '  dummy          Offline stub; performs no network activity.',
   '',
+  'Host/network targets (hostname, IPv4/IPv6, optional port, or CIDR) run DNS',
+  'recon and a quick nmap scan on the routes step and a plain-English summary on',
+  'report. Every run still prints the plan preview and waits for explicit y/yes',
+  'approval before sending requests or starting work, including menu operations.',
+  '',
   'When DEEPSEEK_API_KEY is set, web, exploit, and scan also run the autonomous',
-  'AI loop and merge its results. Any http:// or https:// target is accepted.',
+  'AI loop and merge its results. Any http:// or https:// URL or host target is accepted.',
   '',
   'Exit codes:',
   '  0  Help/version shown, or plan approved and all steps completed',
   '  1  Plan not approved, approval aborted at EOF, or dispatch failed/blocked',
-  '  2  Usage error, invalid target URL, or missing engine configuration'
+  '  2  Usage error, invalid target, or missing engine configuration'
 ].join('\n');
 
 function normalizeEngineAlias(argv) {
@@ -200,7 +216,7 @@ function parseArguments(argv) {
     }
 
     if (targetArg !== null) {
-      return { error: 'expected exactly one target URL.' };
+      return { error: 'expected exactly one target URL or host.' };
     }
     targetArg = arg;
   }
@@ -619,6 +635,10 @@ async function runTestLive(argv, io) {
     }
     throw error;
   }
+  if (target.kind !== 'url') {
+    stderr.write('Error: test-live requires an http:// or https:// URL.\n');
+    return 2;
+  }
 
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const liveTestPath = path.join(repoRoot, 'test', 'live.test.js');
@@ -750,6 +770,83 @@ function createHybridAgent(deterministicAgent, aiAgent) {
   };
 }
 
+function parseManagementArguments(argv) {
+  let statePath = null;
+  let once = false;
+  let insecure = false;
+  let help = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--once') {
+      once = true;
+      continue;
+    }
+    if (arg === '--insecure') {
+      insecure = true;
+      continue;
+    }
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg.startsWith('--state')) {
+      const inline = arg.startsWith('--state=') ? arg.slice('--state='.length) : undefined;
+      if (arg !== '--state' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      if (inline !== undefined) {
+        if (inline === '') {
+          return { error: 'option --state requires a value.' };
+        }
+        statePath = inline;
+        continue;
+      }
+      const next = argv[index + 1];
+      if (next === undefined || next.startsWith('-')) {
+        return { error: 'option --state requires a value.' };
+      }
+      statePath = next;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      return { error: `unknown option: ${arg}` };
+    }
+    if (statePath !== null) {
+      return { error: 'expected at most one state file.' };
+    }
+    statePath = arg;
+  }
+  return { statePath, once, insecure, help };
+}
+
+async function runStatusCommand(argv, io, { onceOnly = false } = {}) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const parsed = parseManagementArguments(argv);
+  if (parsed.error) {
+    stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+    return 2;
+  }
+  if (parsed.help) {
+    stdout.write(
+      'Usage: revenant status [--state <path>]\n' +
+        '       revenant dashboard --once [--state <path>]\n\n' +
+        'Print the one-shot management dashboard for a state file or the active operation.\n'
+    );
+    return 0;
+  }
+  if (onceOnly && !parsed.once) {
+    return 2;
+  }
+  return await showStatus({
+    ...io,
+    stdout,
+    stderr,
+    ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {})
+  });
+}
+
 /**
  * Run the CLI with injectable streams for testing.
  * Returns the process exit code.
@@ -759,6 +856,67 @@ export async function run(argv, io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const env = io.env ?? process.env;
+
+  if (argv.length > 0 && argv[0] === 'menu') {
+    const parsed = parseManagementArguments(argv.slice(1));
+    if (parsed.error) {
+      stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+      return 2;
+    }
+    if (parsed.help) {
+      stdout.write(
+        'Usage: revenant menu\n       revenant dashboard\n\n' +
+          'Interactive management menu: start an operation (with plan approval), view status, stop it, or exit.\n'
+      );
+      return 0;
+    }
+    return await runMenu({
+      ...io,
+      stdin,
+      stdout,
+      stderr,
+      env,
+      ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {}),
+      ...(parsed.insecure ? { insecure: true } : {})
+    });
+  }
+
+  if (argv.length > 0 && argv[0] === 'dashboard') {
+    const rest = argv.slice(1);
+    if (rest.includes('--once')) {
+      return await runStatusCommand(
+        rest.filter((arg) => arg !== '--once'),
+        { ...io, stdout, stderr, env },
+        { onceOnly: false }
+      );
+    }
+    const parsed = parseManagementArguments(rest);
+    if (parsed.error) {
+      stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+      return 2;
+    }
+    if (parsed.help) {
+      stdout.write(
+        'Usage: revenant dashboard [--once] [--state <path>]\n\n' +
+          'Without --once, opens the interactive management menu (same as menu).\n' +
+          'With --once, prints the one-shot status dashboard.\n'
+      );
+      return 0;
+    }
+    return await runMenu({
+      ...io,
+      stdin,
+      stdout,
+      stderr,
+      env,
+      ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {}),
+      ...(parsed.insecure ? { insecure: true } : {})
+    });
+  }
+
+  if (argv.length > 0 && argv[0] === 'status') {
+    return await runStatusCommand(argv.slice(1), { ...io, stdout, stderr, env });
+  }
 
   const reportArgs = findReportInvocation(argv);
   if (reportArgs !== null) {
@@ -790,7 +948,7 @@ export async function run(argv, io = {}) {
   }
 
   if (argv.length === 0) {
-    stderr.write('Error: missing target URL.\nRun "revenant --help" for usage.\n');
+    stderr.write('Error: missing target URL or host.\nRun "revenant --help" for usage.\n');
     return 2;
   }
 
@@ -802,7 +960,7 @@ export async function run(argv, io = {}) {
   }
 
   if (parsedArgs.missingTarget) {
-    stderr.write('Error: missing target URL.\nRun "revenant --help" for usage.\n');
+    stderr.write('Error: missing target URL or host.\nRun "revenant --help" for usage.\n');
     return 2;
   }
 
@@ -826,8 +984,19 @@ export async function run(argv, io = {}) {
 
   stdout.write(`${BANNER}\n\n`);
   stdout.write('Target\n------\n');
-  stdout.write(`  URL    : ${target.url}\n`);
-  stdout.write(`  Origin : ${target.origin}\n\n`);
+  if (target.kind === 'host') {
+    stdout.write(`  Host   : ${target.host} (network)\n`);
+    if (target.port !== null && target.port !== undefined) {
+      stdout.write(`  Port   : ${target.port}\n`);
+    }
+    if (target.cidr) {
+      stdout.write(`  CIDR   : ${target.cidr}\n`);
+    }
+  } else {
+    stdout.write(`  URL    : ${target.url}\n`);
+    stdout.write(`  Origin : ${target.origin}\n`);
+  }
+  stdout.write('\n');
   stdout.write(`${generatePlan(target)}\n\n`);
 
   const decision = await askForApproval({ stdin, stdout });
@@ -852,14 +1021,17 @@ export async function run(argv, io = {}) {
     loadEnv({ env, envPath: io.envPath });
   }
 
-  if (engine === 'deepseek' || engine === 'ai') {
-    const rawKey = env.DEEPSEEK_API_KEY;
-    if (typeof rawKey !== 'string' || rawKey.trim() === '') {
-      stderr.write(
-        'Error: DEEPSEEK_API_KEY is missing. Set it in .env or the environment, or use --engine dummy for the offline proof.\n'
-      );
-      return 2;
-    }
+  const isHostTarget = target.kind === 'host';
+  if (
+    (engine === 'deepseek' || engine === 'ai') &&
+    !isHostTarget &&
+    (typeof env.DEEPSEEK_API_KEY !== 'string' ||
+      env.DEEPSEEK_API_KEY.trim() === '')
+  ) {
+    stderr.write(
+      'Error: DEEPSEEK_API_KEY is missing. Set it in .env or the environment, or use --engine dummy for the offline proof.\n'
+    );
+    return 2;
   }
 
   const resolveModel = () =>
@@ -905,21 +1077,29 @@ export async function run(argv, io = {}) {
         agent = deterministicAgent;
       }
     } else if (engine === 'ai' || engine === 'deepseek') {
-      const apiKey = env.DEEPSEEK_API_KEY.trim();
-      const model = resolveModel();
-      agent = createAiEngine({
-        apiKey,
-        model,
-        insecureTls: insecure === true,
-        fetchImpl: io.fetchImpl ?? io.fetch,
-        env,
-        ...(env.REVENANT_AI_MAX_TOOLS !== undefined
-          ? { maxToolCalls: env.REVENANT_AI_MAX_TOOLS }
-          : {}),
-        ...(io.aiEngineOptions && typeof io.aiEngineOptions === 'object'
-          ? io.aiEngineOptions
-          : {})
-      });
+      const rawKey = env.DEEPSEEK_API_KEY;
+      const apiKey =
+        typeof rawKey === 'string' ? rawKey.trim() : '';
+      if (isHostTarget && apiKey === '') {
+        // Host/network targets use deterministic DNS + nmap recon and
+        // plain-English reporting, so no AI key or model call is required.
+        agent = createDummyAgent();
+      } else {
+        const model = resolveModel();
+        agent = createAiEngine({
+          apiKey,
+          model,
+          insecureTls: insecure === true,
+          fetchImpl: io.fetchImpl ?? io.fetch,
+          env,
+          ...(env.REVENANT_AI_MAX_TOOLS !== undefined
+            ? { maxToolCalls: env.REVENANT_AI_MAX_TOOLS }
+            : {}),
+          ...(io.aiEngineOptions && typeof io.aiEngineOptions === 'object'
+            ? io.aiEngineOptions
+            : {})
+        });
+      }
     }
   } catch (error) {
     stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);

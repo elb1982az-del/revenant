@@ -520,7 +520,7 @@ test('AI loop stops at maxToolCalls and supports REVENANT_AI_MAX_TOOLS', async (
     prerequisites: []
   });
   assert.equal(toolCalls, 2);
-  assert.equal(fetchCalls, 2);
+  assert.equal(fetchCalls, 3);
   assert.deepEqual(result.findings, []);
   assert.match(result.summary, /maximum of 2 tool call/i);
 
@@ -860,4 +860,312 @@ test('CLI default engine is ai, --engine ai works, and explicit deepseek runs th
   } finally {
     await server.close();
   }
+});
+
+test('AI loop schedules multiple tool calls concurrently and preserves result ordering', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const order = [];
+  const httpRequestImpl = async (url) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    const pathname = new URL(url).pathname;
+    order.push(`start:${pathname}`);
+    await new Promise((resolve) =>
+      setTimeout(resolve, pathname === '/slow' ? 30 : 5)
+    );
+    active -= 1;
+    order.push(`end:${pathname}`);
+    return { status: 200, headers: {}, body: pathname };
+  };
+  let fetchCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return fakeResponse({
+        payload: toolCallMessage([
+          {
+            id: 'call_slow',
+            type: 'function',
+            function: {
+              name: 'http_request',
+              arguments: JSON.stringify({ url: '/slow' })
+            }
+          },
+          {
+            id: 'call_fast',
+            type: 'function',
+            function: {
+              name: 'http_request',
+              arguments: JSON.stringify({ url: '/fast' })
+            }
+          }
+        ])
+      });
+    }
+    const toolMessages = body.messages.filter((message) => message.role === 'tool');
+    assert.deepEqual(
+      toolMessages.map((message) => message.tool_call_id),
+      ['call_slow', 'call_fast']
+    );
+    assert.deepEqual(
+      toolMessages.map((message) => JSON.parse(message.content).body),
+      ['/slow', '/fast']
+    );
+    return fakeResponse({
+      payload: toolCallMessage([
+        finishCall('Parallel probes completed.', [
+          {
+            title: 'Parallel probe observation',
+            severity: 'low',
+            description: 'Two probes ran concurrently.',
+            evidence: 'Both /slow and /fast returned HTTP 200.'
+          }
+        ])
+      ])
+    });
+  };
+
+  const agent = createAiReportAgent({
+    apiKey: 'test-key',
+    fetchImpl,
+    httpRequestImpl,
+    toolConcurrency: 2
+  });
+  const result = await agent({
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report' },
+    prerequisites: []
+  });
+
+  assert.equal(maxActive, 2);
+  assert.deepEqual(order, [
+    'start:/slow',
+    'start:/fast',
+    'end:/fast',
+    'end:/slow'
+  ]);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.telemetry.toolCalls, 2);
+  assert.equal(result.telemetry.iterations, 2);
+  assert.equal(
+    result.aiTrace.filter(
+      (entry) => entry.type === 'tool_call' && entry.tool === 'http_request'
+    ).length,
+    2
+  );
+  assert.equal(
+    result.aiTrace.filter(
+      (entry) => entry.type === 'tool_result' && entry.tool === 'http_request'
+    ).length,
+    2
+  );
+});
+
+test('AI loop finalizes with forced finish_scan after tool-call budget exhaustion', async () => {
+  let fetchCalls = 0;
+  const bodies = [];
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    bodies.push(body);
+    fetchCalls += 1;
+    if (fetchCalls <= 2) {
+      return fakeResponse({
+        payload: toolCallMessage([
+          httpCall(`https://example.test/probe-${fetchCalls}`)
+        ])
+      });
+    }
+    assert.deepEqual(body.tool_choice, {
+      type: 'function',
+      function: { name: 'finish_scan' }
+    });
+    assert.match(
+      body.messages[body.messages.length - 1].content,
+      /finish_scan/
+    );
+    return fakeResponse({
+      payload: toolCallMessage([
+        finishCall('Finalized after tool-call budget.', [
+          {
+            title: 'Budget finalization finding',
+            severity: 'medium',
+            description: 'Returned by forced finalization call.',
+            evidence: 'Forced finish_scan preserved this finding.'
+          }
+        ])
+      ])
+    });
+  };
+
+  const agent = createAiReportAgent({
+    apiKey: 'test-key',
+    fetchImpl,
+    httpRequestImpl: async () => ({ status: 200, headers: {}, body: 'ok' }),
+    maxToolCalls: 2
+  });
+  const result = await agent({
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report' },
+    prerequisites: []
+  });
+
+  assert.equal(fetchCalls, 3);
+  assert.equal(bodies.length, 3);
+  assert.equal(result.summary, 'Finalized after tool-call budget.');
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].title, 'Budget finalization finding');
+  assert.equal(result.telemetry.finalizationCalled, true);
+  assert.equal(result.telemetry.finished, true);
+  assert.equal(result.telemetry.toolCalls, 2);
+  assert.equal(result.telemetry.iterations, 2);
+  assert.ok(
+    result.aiTrace.some(
+      (entry) =>
+        entry.type === 'agent_step' &&
+        entry.phase === 'finalization_complete' &&
+        entry.handled === true
+    )
+  );
+});
+
+test('AI loop forces finish_scan when the model stops without calling it', async () => {
+  let fetchCalls = 0;
+  let firstChoice = null;
+  let secondChoice = null;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      firstChoice = body.tool_choice;
+      return fakeResponse({
+        payload: {
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'I finished exploring without a tool call.'
+              }
+            }
+          ]
+        }
+      });
+    }
+    secondChoice = body.tool_choice;
+    return fakeResponse({
+      payload: toolCallMessage([
+        finishCall('Recovered final summary.', [
+          {
+            title: 'Recovered finding',
+            severity: 'high',
+            description: 'Recovered by forced finalization.',
+            evidence: 'Forced finish_scan returned this finding.'
+          }
+        ])
+      ])
+    });
+  };
+  const agent = createAiReportAgent({ apiKey: 'test-key', fetchImpl });
+  const result = await agent({
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report' },
+    prerequisites: []
+  });
+
+  assert.equal(fetchCalls, 2);
+  assert.equal(firstChoice, 'auto');
+  assert.deepEqual(secondChoice, {
+    type: 'function',
+    function: { name: 'finish_scan' }
+  });
+  assert.equal(result.summary, 'Recovered final summary.');
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.telemetry.finalizationCalled, true);
+});
+
+test('AI trace records redacted steps/tools/results with durations and stays bounded', async () => {
+  let fetchCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return fakeResponse({
+        payload: toolCallMessage([
+          httpCall('https://example.test/?password=supersecret', {
+            method: 'GET',
+            headers: { Authorization: 'Bearer topsecret-token' }
+          })
+        ])
+      });
+    }
+    assert.equal(body.messages.length >= 3, true);
+    return fakeResponse({
+      payload: toolCallMessage([finishCall('Trace recorded.', [])])
+    });
+  };
+  const agent = createAiReportAgent({
+    apiKey: 'test-key',
+    fetchImpl,
+    httpRequestImpl: async () => ({
+      status: 200,
+      headers: {},
+      body: 'ok password=supersecret'
+    })
+  });
+  const result = await agent({
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report' },
+    prerequisites: []
+  });
+
+  assert.ok(result.aiTrace.length > 0);
+  assert.ok(result.aiTrace.length <= 200);
+  const stepEntry = result.aiTrace.find((entry) => entry.type === 'agent_step');
+  const callEntry = result.aiTrace.find((entry) => entry.type === 'tool_call');
+  const resultEntry = result.aiTrace.find((entry) => entry.type === 'tool_result');
+  assert.ok(stepEntry);
+  assert.equal(stepEntry.iteration, 1);
+  assert.ok(callEntry);
+  assert.equal(callEntry.tool, 'http_request');
+  assert.equal(typeof callEntry.args, 'string');
+  assert.equal(callEntry.args.includes('supersecret'), false);
+  assert.equal(callEntry.args.includes('topsecret-token'), false);
+  assert.match(callEntry.args, /\[REDACTED\]/);
+  assert.ok(resultEntry);
+  assert.equal(resultEntry.status, 'ok');
+  assert.equal(typeof resultEntry.durationMs, 'number');
+  assert.ok(resultEntry.resultPreview.length <= 300);
+  assert.equal(resultEntry.resultPreview.includes('supersecret'), false);
+
+  let manyFetchCalls = 0;
+  const manyAgent = createAiReportAgent({
+    apiKey: 'test-key',
+    fetchImpl: async () => {
+      manyFetchCalls += 1;
+      if (manyFetchCalls === 1) {
+        const calls = Array.from({ length: 110 }, (_, index) => ({
+          id: `call_${index}`,
+          type: 'function',
+          function: {
+            name: 'http_request',
+            arguments: JSON.stringify({ url: `https://example.test/${index}` })
+          }
+        }));
+        return fakeResponse({ payload: toolCallMessage(calls) });
+      }
+      return fakeResponse({
+        payload: toolCallMessage([finishCall('Many calls done.', [])])
+      });
+    },
+    httpRequestImpl: async () => ({ status: 200, headers: {}, body: 'ok' })
+  });
+  const many = await manyAgent({
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report' },
+    prerequisites: []
+  });
+  assert.equal(many.telemetry.toolCalls, 110);
+  assert.equal(many.aiTrace.length, 200);
+  assert.ok(many.aiTrace.some((entry) => entry.type === 'tool_result'));
 });

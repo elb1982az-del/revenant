@@ -1,4 +1,6 @@
-export const VERSION = '1.1.0';
+import { isIP } from 'node:net';
+
+export const VERSION = '1.2.0';
 
 export const BANNER =
   'Revenant — Authorized Web Application Security Assessment Planner\n' +
@@ -22,39 +24,172 @@ export class PlanError extends Error {
 }
 
 /**
- * Validate a target using the WHATWG URL parser.
- * Only http: and https: URLs without embedded credentials are accepted.
- * No network access or hostname resolution occurs.
+ * Validate a target. Accepted forms:
+ *   - http:// and https:// URLs without embedded credentials (kind: 'url')
+ *   - bare hostnames, IPv4/IPv6 (plain or bracketed) with optional :port, and
+ *     IPv4/IPv6 CIDR ranges (kind: 'host')
+ *
+ * No network access or hostname resolution occurs. Targets beginning with a
+ * leading "-" and targets containing whitespace, credentials, or shell
+ * metacharacters are rejected so they are safe to pass to execFile-based tools.
  */
+const HOSTNAME_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+
+function isHostname(value) {
+  if (typeof value !== 'string' || value === '' || value.length > 253) {
+    return false;
+  }
+  const trimmed = value.endsWith('.') ? value.slice(0, -1) : value;
+  if (trimmed === '') {
+    return false;
+  }
+  const labels = trimmed.split('.');
+  return labels.every((label) => HOSTNAME_LABEL.test(label));
+}
+
+function parsePort(rawPort) {
+  if (!/^\d{1,5}$/.test(rawPort)) {
+    return null;
+  }
+  const port = Number.parseInt(rawPort, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  return port;
+}
+
+function parseCidr(raw) {
+  const slash = raw.lastIndexOf('/');
+  if (slash <= 0 || slash !== raw.indexOf('/')) {
+    return null;
+  }
+  const address = raw.slice(0, slash);
+  const prefixRaw = raw.slice(slash + 1);
+  const family = isIP(address);
+  if (family !== 4 && family !== 6) {
+    return null;
+  }
+  if (!/^\d{1,3}$/.test(prefixRaw)) {
+    return null;
+  }
+  const prefix = Number.parseInt(prefixRaw, 10);
+  const maxPrefix = family === 4 ? 32 : 128;
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > maxPrefix) {
+    return null;
+  }
+  return { address, cidr: `${address}/${prefix}` };
+}
+
 export function validateTarget(input) {
   if (typeof input !== 'string' || input.trim() === '') {
-    throw new TargetError('A target URL is required.');
+    throw new TargetError('A target URL or host is required.');
   }
 
-  let parsed;
-  try {
-    parsed = new URL(input.trim());
-  } catch {
-    throw new TargetError(`Invalid target URL: ${input.trim()}`);
+  const raw = input.trim();
+
+  if (raw.startsWith('-')) {
+    throw new TargetError('Target must not start with "-".');
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new TargetError('Only http:// and https:// URLs are allowed.');
+  const looksLikeUrl = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw);
+  if (looksLikeUrl) {
+    // Preserve URL query/path syntax (including ? and &) while still rejecting
+    // whitespace, control characters, and shell-dangerous characters.
+    if (/[\s\x00-\x1f\x7f]/.test(raw)) {
+      throw new TargetError('Target contains disallowed whitespace or shell characters.');
+    }
+    if (/[<>"'`\\|;$]/.test(raw)) {
+      throw new TargetError('Target contains disallowed whitespace or shell characters.');
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new TargetError(`Invalid target URL: ${raw}`);
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new TargetError('Only http:// and https:// URLs are allowed.');
+    }
+
+    if (parsed.username !== '' || parsed.password !== '') {
+      throw new TargetError('Credentials in the target URL are not allowed.');
+    }
+
+    if (parsed.hostname === '') {
+      throw new TargetError('The target URL must include a hostname.');
+    }
+
+    return {
+      kind: 'url',
+      url: parsed.href,
+      origin: parsed.origin,
+      protocol: parsed.protocol
+    };
   }
 
-  if (parsed.username !== '' || parsed.password !== '') {
-    throw new TargetError('Credentials in the target URL are not allowed.');
+  if (/[\s;|&$`<>\\'"()*?{}!]/.test(raw)) {
+    throw new TargetError('Target contains disallowed whitespace or shell characters.');
   }
 
-  if (parsed.hostname === '') {
-    throw new TargetError('The target URL must include a hostname.');
+  if (raw.includes('@')) {
+    throw new TargetError('Credentials in the target are not allowed.');
   }
 
-  return {
-    url: parsed.href,
-    origin: parsed.origin,
-    protocol: parsed.protocol
-  };
+  if (raw.includes('/')) {
+    const parsedCidr = parseCidr(raw);
+    if (!parsedCidr) {
+      throw new TargetError(`Invalid target: ${raw}`);
+    }
+    return {
+      kind: 'host',
+      host: parsedCidr.address,
+      port: null,
+      cidr: parsedCidr.cidr,
+      raw
+    };
+  }
+
+  if (raw.startsWith('[') || raw.includes(']')) {
+    const match = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(raw);
+    if (!match || isIP(match[1]) !== 6) {
+      throw new TargetError(`Invalid IPv6 target: ${raw}`);
+    }
+    let port = null;
+    if (match[2] !== undefined) {
+      port = parsePort(match[2]);
+      if (port === null) {
+        throw new TargetError(`Invalid port in target: ${raw}`);
+      }
+    }
+    return { kind: 'host', host: match[1], port, cidr: null, raw };
+  }
+
+  if (isIP(raw) === 6) {
+    return { kind: 'host', host: raw, port: null, cidr: null, raw };
+  }
+
+  let host = raw;
+  let port = null;
+  if (raw.includes(':')) {
+    const colon = raw.lastIndexOf(':');
+    if (raw.indexOf(':') !== colon) {
+      throw new TargetError(`Invalid IPv6 target: ${raw}`);
+    }
+    host = raw.slice(0, colon);
+    const rawPort = raw.slice(colon + 1);
+    port = parsePort(rawPort);
+    if (port === null) {
+      throw new TargetError(`Invalid port in target: ${raw}`);
+    }
+  }
+
+  if (isIP(host) === 4 || isHostname(host)) {
+    return { kind: 'host', host, port, cidr: null, raw };
+  }
+
+  throw new TargetError(`Invalid target: ${raw}`);
 }
 
 // Canonical stage definitions. The title and description pairs concatenate to
@@ -290,31 +425,43 @@ export function buildWaves(plan) {
  * This is a pure function: it performs no I/O and no network activity.
  */
 export function generatePlan(target) {
-  const { url, origin } = target;
+  const isHost = target?.kind === 'host' || (target?.url === undefined && typeof target?.host === 'string');
+  const lines = [
+    'Assessment plan preview',
+    '------------------------'
+  ];
+
+  if (isHost) {
+    const hostLabel = target.host ?? target.raw ?? 'unknown';
+    lines.push(`Target: ${hostLabel} (network)`);
+    if (target.cidr) {
+      lines.push(`CIDR: ${target.cidr}`);
+    }
+    if (target.port !== null && target.port !== undefined) {
+      lines.push(`Port: ${target.port}`);
+    }
+  } else {
+    lines.push(`Target: ${target.url}`);
+    lines.push(`Origin: ${target.origin}`);
+  }
+
+  lines.push('');
+  lines.push(NO_REQUESTS_STATEMENT);
+  lines.push('');
+  lines.push('Steps:');
 
   const steps = STAGE_DEFINITIONS.map(
     (step) => `${step.title}: ${step.description}`
   );
-
-  const lines = [
-    'Assessment plan preview',
-    '------------------------',
-    `Target: ${url}`,
-    `Origin: ${origin}`,
-    '',
-    NO_REQUESTS_STATEMENT,
-    '',
-    'Steps:'
-  ];
-
   steps.forEach((step, index) => {
     lines.push(`${index + 1}. ${step}`);
   });
 
+  const label = isHost ? (target.host ?? target.raw ?? 'target') : target.origin;
   lines.push('');
   lines.push('------------------------');
   lines.push(
-    `Plan preview complete for ${origin}. This milestone performs no scanning, crawling, fingerprinting, or request sending.`
+    `Plan preview complete for ${label}. This milestone performs no scanning, crawling, fingerprinting, or request sending.`
   );
 
   return lines.join('\n');

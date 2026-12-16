@@ -25,7 +25,7 @@ test('validateTarget rejects missing, invalid, non-http(s), and credentialed URL
   for (const input of [
     '',
     '   ',
-    'not-a-url',
+    'not a url',
     'ftp://example.test',
     'javascript:alert(1)',
     'https://user:pass@example.test',

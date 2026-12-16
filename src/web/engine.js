@@ -1,6 +1,17 @@
 import { createDummyAgent } from '../agents.js';
 import { createReconAgent } from './recon.js';
 import { createAnalysisAgent } from './analysis.js';
+import { createNetworkReconAgent, createNetworkReportAgent } from '../net/recon.js';
+
+function isHostTarget(target) {
+  return Boolean(
+    target &&
+      (target.kind === 'host' ||
+        (typeof target.host === 'string' &&
+          typeof target.url !== 'string' &&
+          typeof target.origin !== 'string'))
+  );
+}
 
 export function createWebEngine({
   reconAgent,
@@ -10,7 +21,9 @@ export function createWebEngine({
   timeoutMs,
   maxBytes,
   maxRequests,
-  aiAgent
+  aiAgent,
+  networkReconAgent,
+  networkReportAgent
 } = {}) {
   const recon =
     typeof reconAgent === 'function'
@@ -30,9 +43,26 @@ export function createWebEngine({
 
   const fallback =
     typeof fallbackAgent === 'function' ? fallbackAgent : createDummyAgent();
+  const networkRoute =
+    typeof networkReconAgent === 'function'
+      ? networkReconAgent
+      : createNetworkReconAgent();
+  const networkReport =
+    typeof networkReportAgent === 'function'
+      ? networkReportAgent
+      : createNetworkReportAgent();
 
   return async function webEngineAgent(context) {
     const stepId = context?.step?.id;
+    if (isHostTarget(context?.target)) {
+      if (stepId === 'routes') {
+        return networkRoute(context);
+      }
+      if (stepId === 'report') {
+        return networkReport(context);
+      }
+      return fallback(context);
+    }
     if (stepId === 'routes') {
       return recon(context);
     }

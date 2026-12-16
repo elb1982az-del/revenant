@@ -12,6 +12,7 @@ import {
   isPlainObject,
   normalizeAiFinding
 } from './ai-merge.js';
+import { createNetworkReconAgent, createNetworkReportAgent } from '../net/recon.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_BYTES = 1024 * 1024;
@@ -1402,7 +1403,9 @@ export function createScanEngine({
   discoveryMaxPages,
   scanRequestImpl,
   verify,
-  aiAgent
+  aiAgent,
+  networkReconAgent,
+  networkReportAgent
 } = {}) {
   const discovery =
     typeof discoveryAgent === 'function'
@@ -1436,9 +1439,32 @@ export function createScanEngine({
 
   const fallback =
     typeof fallbackAgent === 'function' ? fallbackAgent : createDummyAgent();
+  const networkRoute =
+    typeof networkReconAgent === 'function'
+      ? networkReconAgent
+      : createNetworkReconAgent();
+  const networkReport =
+    typeof networkReportAgent === 'function'
+      ? networkReportAgent
+      : createNetworkReportAgent();
 
   return async function scanEngineAgent(context) {
     const stepId = context?.step?.id;
+    const hostTarget =
+      context?.target &&
+      (context.target.kind === 'host' ||
+        (typeof context.target.host === 'string' &&
+          typeof context.target.url !== 'string' &&
+          typeof context.target.origin !== 'string'));
+    if (hostTarget) {
+      if (stepId === 'routes') {
+        return networkRoute(context);
+      }
+      if (stepId === 'report') {
+        return networkReport(context);
+      }
+      return fallback(context);
+    }
     if (stepId === 'routes') {
       return discovery(context);
     }

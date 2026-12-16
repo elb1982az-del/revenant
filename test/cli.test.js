@@ -47,7 +47,7 @@ test('--version prints version and exits 0', async () => {
 });
 
 test('missing or invalid target exits 2 with error on stderr', async () => {
-  for (const argv of [[], ['not-a-url'], ['ftp://example.test'], ['https://user:pass@example.test'], ['--bogus'], ['https://example.test', 'extra']]) {
+  for (const argv of [[], ['not a url'], ['ftp://example.test'], ['https://user:pass@example.test'], ['--bogus'], ['https://example.test', 'extra']]) {
     const io = ioWithInput('');
     const code = await run(argv, io);
     assert.equal(code, 2, `argv: ${JSON.stringify(argv)}`);
