@@ -1,5 +1,7 @@
+import { findingStrictlyVerified } from './strict-evidence.js';
+
 function describeVerificationStatus(finding) {
-  if (finding.verified === true) {
+  if (findingStrictlyVerified(finding)) {
     return 'confirmed and verified reproducible';
   }
   if (finding.verified === false) {
@@ -31,7 +33,7 @@ function formatNetworkLines(networkFindings) {
     return `- ${title}: ${description} Evidence: ${evidence} Severity: ${severity}.`;
   });
   const verifiedCount = networkFindings.filter(
-    (finding) => finding.verified === true
+    (finding) => findingStrictlyVerified(finding)
   ).length;
   lines.push(
     `Network observed ${networkFindings.length} finding(s); ${verifiedCount} verified.`
@@ -76,7 +78,7 @@ export function formatPlainEnglishResults(state) {
             ? finding.evidence
             : 'No additional evidence recorded.';
         const reproducible =
-          finding.verified === true
+          findingStrictlyVerified(finding)
             ? 'yes (2/2 requests)'
             : finding.verified === false
               ? 'no (2/2 requests)'
@@ -95,7 +97,7 @@ export function formatPlainEnglishResults(state) {
 
   const confirmedCount = exploitFindings.length;
   const verifiedCount = exploitFindings.filter(
-    (finding) => finding.verified === true
+    (finding) => findingStrictlyVerified(finding)
   ).length;
   lines.push(
     `Confirmed ${confirmedCount} finding(s); ${verifiedCount} verified reproducible.`

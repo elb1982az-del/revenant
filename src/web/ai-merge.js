@@ -154,9 +154,11 @@ export function normalizeAiFinding(raw, options = {}) {
   if (typeof raw.signature === 'string' && raw.signature !== '') {
     finding.signature = raw.signature;
   }
-  if (typeof raw.verified === 'boolean') {
-    finding.verified = raw.verified;
-  }
+  // Model-provided verification claims are never trusted. AI findings stay
+  // unverified until code attaches raw request/response proof from real HTTP
+  // exchanges through computeStrictVerification.
+  finding.verified = null;
+  finding.verification = null;
   return finding;
 }
 

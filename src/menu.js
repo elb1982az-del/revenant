@@ -16,6 +16,7 @@ import {
 } from './plan.js';
 import { APPROVAL_PROMPT, isApproved } from './orchestrator.js';
 import { DEFAULT_STATE_PATH } from './dispatcher.js';
+import { findingStrictlyVerified } from './web/strict-evidence.js';
 
 export const MENU_CHOICES = Object.freeze([
   { key: '1', label: 'Start New Operation' },
@@ -526,7 +527,7 @@ export function computeFindingsSummary(findings) {
     }
     const severity = normalizeSeverityLabel(finding.severity);
     counts[severity] += 1;
-    if (finding.verified === true) {
+    if (findingStrictlyVerified(finding)) {
       verified += 1;
     }
   }
@@ -746,8 +747,8 @@ function formatFindingsDetail(findings, options = {}) {
     const sa = SEVERITY_ORDER.indexOf(a.severity.trim().toLowerCase());
     const sb = SEVERITY_ORDER.indexOf(b.severity.trim().toLowerCase());
     if (sa !== sb) return sa - sb;
-    const va = a.verified === true ? 0 : 1;
-    const vb = b.verified === true ? 0 : 1;
+    const va = findingStrictlyVerified(a) ? 0 : 1;
+    const vb = findingStrictlyVerified(b) ? 0 : 1;
     return va - vb;
   });
   const lines = [];
@@ -755,7 +756,7 @@ function formatFindingsDetail(findings, options = {}) {
     const sev = finding.severity.trim().toLowerCase();
     const style = SEVERITY_STYLES[sev] ?? UI.text;
     const verified =
-      finding.verified === true
+      findingStrictlyVerified(finding)
         ? paintText(UI.green, 'yes (verified)', color)
         : finding.verified === false
           ? paintText(UI.red, 'no (not reproduced)', color)
@@ -833,8 +834,8 @@ function formatFindingsDetailCompact(findings, options = {}) {
     const sa = SEVERITY_ORDER.indexOf(a.severity.trim().toLowerCase());
     const sb = SEVERITY_ORDER.indexOf(b.severity.trim().toLowerCase());
     if (sa !== sb) return sa - sb;
-    const va = a.verified === true ? 0 : 1;
-    const vb = b.verified === true ? 0 : 1;
+    const va = findingStrictlyVerified(a) ? 0 : 1;
+    const vb = findingStrictlyVerified(b) ? 0 : 1;
     return va - vb;
   });
   const blocks = [];
@@ -878,13 +879,13 @@ function formatFindingsDetailCompact(findings, options = {}) {
     }
 
     const verifiedText =
-      finding.verified === true
+      findingStrictlyVerified(finding)
         ? 'yes'
         : finding.verified === false
           ? 'no'
           : 'not recorded';
     const verifiedCode =
-      finding.verified === true
+      findingStrictlyVerified(finding)
         ? UI.green
         : finding.verified === false
           ? UI.red

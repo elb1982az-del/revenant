@@ -766,8 +766,25 @@ function createHybridAgent(deterministicAgent, aiAgent) {
     if (context?.step?.id !== 'report') {
       return deterministicResult;
     }
-    const aiResult = await aiAgent(context);
-    return mergeAgentResults(deterministicResult, aiResult);
+    try {
+      const aiResult = await aiAgent(context);
+      return mergeAgentResults(deterministicResult, aiResult);
+    } catch (error) {
+      // A model/network failure must never discard deterministic exploit
+      // findings and raw verification evidence already collected.
+      const message =
+        error instanceof Error ? error.message : String(error);
+      const baseSummary =
+        typeof deterministicResult?.summary === 'string'
+          ? deterministicResult.summary
+          : '';
+      return {
+        ...(deterministicResult && typeof deterministicResult === 'object'
+          ? deterministicResult
+          : {}),
+        summary: `${baseSummary} AI report unavailable (${message}); deterministic results preserved.`.trim()
+      };
+    }
   };
 }
 

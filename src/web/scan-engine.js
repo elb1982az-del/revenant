@@ -7,6 +7,7 @@ import {
   headerValue,
   extractCookieFlags
 } from './scanner.js';
+import { computeStrictVerification } from './strict-evidence.js';
 import {
   isDuplicateFinding,
   isPlainObject,
@@ -519,6 +520,7 @@ function createFindingRecord({
   method,
   status,
   evidence,
+  rawExchange = null,
   extra = {}
 }) {
   return {
@@ -537,37 +539,69 @@ function createFindingRecord({
     confirmed: true,
     verified: null,
     verification: null,
+    raw_evidence: rawExchange,
     ...extra
   };
 }
 
-function applyVerification({ finding, reproduced, secondEvidence, reason }) {
-  const checkedAt = new Date().toISOString();
-  const verificationEvidence = [finding.evidence, secondEvidence];
-  const verification = {
-    attempts: 2,
-    reproduced,
-    verified: reproduced,
-    evidence: [...verificationEvidence],
-    checkedAt
-  };
-  if (!reproduced && reason) {
+function applyVerification({
+  finding,
+  reproduced,
+  secondEvidence,
+  reason,
+  firstExchange,
+  secondExchange,
+  proof,
+  checkedAt
+}) {
+  const timestamp = checkedAt || new Date().toISOString();
+  let verification;
+  if (firstExchange && secondExchange && proof) {
+    verification = computeStrictVerification({
+      first: firstExchange,
+      second: secondExchange,
+      proof,
+      checkedAt: timestamp
+    });
+    // A caller-side failed recheck must never be upgraded by the proof helper.
+    if (reproduced === false) {
+      verification.reproduced = false;
+      verification.verified = false;
+      if (reason) verification.reason = reason;
+    }
+  } else {
+    verification = {
+      attempts: 2,
+      reproduced: false,
+      verified: false,
+      evidence: [finding.evidence, secondEvidence],
+      checkedAt: timestamp,
+      raw: null,
+      proof: proof || null,
+      reason: reason || 'Raw request/response verification evidence is missing.'
+    };
+  }
+  verification.evidence = [finding.evidence, secondEvidence || verification.evidence?.[1] || ''];
+  if (!verification.reproduced && reason && !verification.reason) {
     verification.reason = reason;
   }
-  finding.verified = reproduced;
+  finding.verified = verification.verified === true;
   finding.verification = verification;
+  if (verification.raw) finding.raw_evidence = verification.raw.first;
 
   const record = {
     id: `verify-${finding.id}`,
     findingId: finding.id,
     attempts: 2,
-    reproduced,
-    verified: reproduced,
-    evidence: [...verificationEvidence],
-    checkedAt
+    reproduced: verification.reproduced,
+    verified: verification.verified,
+    evidence: [...verification.evidence],
+    checkedAt: timestamp,
+    raw: verification.raw,
+    proof: verification.proof
   };
-  if (!reproduced && reason) {
-    record.reason = reason;
+  if (!verification.reproduced && verification.reason) {
+    record.reason = verification.reason;
   }
   return record;
 }
@@ -789,7 +823,21 @@ export function createScanReportAgent({
         maxBytes: effectiveMaxBytes,
         insecureTls: insecureTls === true
       });
-      return normalizeResponse(response);
+      const normalized = normalizeResponse(response);
+      normalized.rawExchange = {
+        request: {
+          method: String(requestSpec.method || 'GET').toUpperCase(),
+          url: requestSpec.url,
+          headers: requestSpec.headers || {},
+          ...(requestSpec.body !== undefined ? { body: requestSpec.body } : {})
+        },
+        response: {
+          status: normalized.status,
+          headers: normalized.headers,
+          body: normalized.body
+        }
+      };
+      return normalized;
     };
 
     const findings = [];
@@ -810,9 +858,25 @@ export function createScanReportAgent({
     // 1) Header and cookie checks for the root and every discovered page.
     const pages = collectPagesFromFindings(prerequisiteFindings, targetUrl);
     const headerAggregates = new Map();
+    const firstExchangeByPage = new Map();
     for (const [pageUrl, metadata] of pages) {
       let observation = null;
-      if (metadata && metadata.headers && typeof metadata.headers === 'object') {
+      let firstExchange = null;
+      if (budgetRemaining > 0) {
+        try {
+          const response = await sendRequest({ url: pageUrl, method: 'GET' });
+          observation = {
+            status: response.status,
+            headers: response.headers
+          };
+          firstExchange = response.rawExchange;
+        } catch {
+          observation = null;
+        }
+      }
+      if (!observation && metadata && metadata.headers && typeof metadata.headers === 'object') {
+        // Metadata fallback has no raw HTTP response, so verification will
+        // correctly stay unverified unless a real first exchange is captured.
         observation = {
           status: metadata.status,
           headers: metadata.headers,
@@ -820,27 +884,19 @@ export function createScanReportAgent({
             ? { cookies: metadata.cookies }
             : {})
         };
-      } else if (budgetRemaining > 0) {
-        try {
-          const response = await sendRequest({ url: pageUrl, method: 'GET' });
-          observation = {
-            status: response.status,
-            headers: response.headers
-          };
-        } catch {
-          observation = null;
-        }
       }
       if (!observation) {
         continue;
       }
+      firstExchangeByPage.set(pageUrl, firstExchange);
       const descriptors = checkHeadersAndCookies(pageUrl, observation);
       for (const descriptor of descriptors) {
         let aggregate = headerAggregates.get(descriptor.signature);
         if (!aggregate) {
           aggregate = {
             descriptor,
-            pages: new Set()
+            pages: new Set(),
+            firstExchange: firstExchangeByPage.get(pageUrl) || null
           };
           headerAggregates.set(descriptor.signature, aggregate);
         }
@@ -848,7 +904,7 @@ export function createScanReportAgent({
       }
     }
 
-    for (const { descriptor, pages: affectedPages } of headerAggregates.values()) {
+    for (const { descriptor, pages: affectedPages, firstExchange } of headerAggregates.values()) {
       const pageCount = affectedPages.size;
       const pageLabel = pageCount === 1 ? 'page' : 'pages';
       const evidence =
@@ -875,6 +931,7 @@ export function createScanReportAgent({
         method: descriptor.method,
         status: descriptor.status,
         evidence,
+        rawExchange: firstExchange,
         extra: {
           signature: descriptor.signature,
           ...(descriptor.missingFlags
@@ -884,7 +941,7 @@ export function createScanReportAgent({
       });
       if (addFinding(finding)) {
         const entries = headerCandidatesByPage.get(descriptor.url) ?? [];
-        entries.push({ finding, descriptor });
+        entries.push({ finding, descriptor, firstExchange });
         headerCandidatesByPage.set(descriptor.url, entries);
       }
     }
@@ -954,6 +1011,7 @@ export function createScanReportAgent({
                 url: requestSpec.url,
                 method: requestSpec.method,
                 status: response.status,
+                rawExchange: response.rawExchange,
                 evidence: `Reflected XSS confirmed: HTTP ${response.status}; ${
                   requestSpec.method
                 } ${requestSpec.url}; parameter "${param}" reflected the raw marker without encoding; snippet: ${snippet}`,
@@ -967,6 +1025,8 @@ export function createScanReportAgent({
                 activeCandidates.push({
                   finding,
                   signature,
+                  firstExchange: response.rawExchange,
+                  proof: { type: 'body-includes', snippet: XSS_MARKER, status: 200 },
                   recheck: async () => {
                     const secondResponse = await sendRequest(
                       buildSurfaceRequest(surface, values)
@@ -978,13 +1038,15 @@ export function createScanReportAgent({
                       return {
                         reproduced: false,
                         evidence: `HTTP ${secondResponse.status}; raw marker was not reflected unescaped on the independent second request.`,
+                        rawExchange: secondResponse.rawExchange,
                         reason:
                           'Second independent request did not reproduce the reflected XSS marker.'
                       };
                     }
                     return {
                       reproduced: true,
-                      evidence: `HTTP ${secondResponse.status}; raw marker still reflected unescaped on the independent second request.`
+                      evidence: `HTTP ${secondResponse.status}; raw marker still reflected unescaped on the independent second request.`,
+                      rawExchange: secondResponse.rawExchange
                     };
                   }
                 });
@@ -1031,6 +1093,7 @@ export function createScanReportAgent({
                   url: requestSpec.url,
                   method: requestSpec.method,
                   status: response.status,
+                  rawExchange: response.rawExchange,
                   evidence: `Error-based SQL injection confirmed: HTTP ${response.status}; ${
                     requestSpec.method
                   } ${requestSpec.url}; parameter "${param}"; matched database error signature (${sqlError.name}): ${sqlError.text}`,
@@ -1044,6 +1107,8 @@ export function createScanReportAgent({
                   activeCandidates.push({
                     finding,
                     signature,
+                    firstExchange: response.rawExchange,
+                    proof: { type: 'body-includes', snippet: sqlError.text, status: response.status },
                     recheck: async () => {
                       const secondResponse = await sendRequest(
                         buildSurfaceRequest(surface, values)
@@ -1056,13 +1121,15 @@ export function createScanReportAgent({
                         return {
                           reproduced: false,
                           evidence: `HTTP ${secondResponse.status}; matching SQL error signature was not reproduced on the independent second request.`,
+                          rawExchange: secondResponse.rawExchange,
                           reason:
                             'Second independent request did not reproduce the same SQL error signature.'
                         };
                       }
                       return {
                         reproduced: true,
-                        evidence: `HTTP ${secondResponse.status}; matching SQL error signature (${secondError.name}) reproduced: ${secondError.text}`
+                        evidence: `HTTP ${secondResponse.status}; matching SQL error signature (${secondError.name}) reproduced: ${secondError.text}`,
+                        rawExchange: secondResponse.rawExchange
                       };
                     }
                   });
@@ -1099,6 +1166,7 @@ export function createScanReportAgent({
                 url: requestSpec.url,
                 method: requestSpec.method,
                 status: response.status,
+                rawExchange: response.rawExchange,
                 evidence: `Open redirect confirmed: HTTP ${response.status}; ${
                   requestSpec.method
                 } ${requestSpec.url}; parameter "${param}"; ${redirectSignal.snippet}`,
@@ -1109,9 +1177,17 @@ export function createScanReportAgent({
                 }
               });
               if (addFinding(finding)) {
+                const redirectProof =
+                  redirectSignal.kind === 'location'
+                    ? { type: 'header-value-includes', name: 'location', valueIncludes: `${REDIRECT_HOST}/rvn-redirect`, status: response.status }
+                    : redirectSignal.kind === 'refresh-header'
+                      ? { type: 'header-value-includes', name: 'refresh', valueIncludes: `${REDIRECT_HOST}/rvn-redirect`, status: response.status }
+                      : { type: 'body-includes', snippet: `${REDIRECT_HOST}/rvn-redirect`, status: response.status };
                 activeCandidates.push({
                   finding,
                   signature,
+                  firstExchange: response.rawExchange,
+                  proof: redirectProof,
                   recheck: async () => {
                     const secondResponse = await sendRequest(
                       buildSurfaceRequest(surface, values)
@@ -1124,13 +1200,15 @@ export function createScanReportAgent({
                       return {
                         reproduced: false,
                         evidence: `HTTP ${secondResponse.status}; matching open redirect signal was not reproduced on the independent second request.`,
+                        rawExchange: secondResponse.rawExchange,
                         reason:
                           'Second independent request did not reproduce the same redirect signal.'
                       };
                     }
                     return {
                       reproduced: true,
-                      evidence: `HTTP ${secondResponse.status}; redirect signal reproduced: ${secondSignal.snippet}`
+                      evidence: `HTTP ${secondResponse.status}; redirect signal reproduced: ${secondSignal.snippet}`,
+                      rawExchange: secondResponse.rawExchange
                     };
                   }
                 });
@@ -1173,6 +1251,7 @@ export function createScanReportAgent({
         url: fileUrl,
         method: 'GET',
         status: response.status,
+        rawExchange: response.rawExchange,
         evidence: `Exposed sensitive file confirmed: HTTP ${response.status}; GET ${fileUrl}; matched strong signature "${detection.signature}" (contents redacted).`,
         extra: {
           path: sensitivePath,
@@ -1180,9 +1259,19 @@ export function createScanReportAgent({
         }
       });
       if (addFinding(finding)) {
+        const fileProof =
+          sensitivePath === '/.env'
+            ? { type: 'body-regex', source: '^[ \\t]*(?:export[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*\\S+', flags: 'm', status: 200 }
+            : sensitivePath === '/.git/HEAD'
+              ? { type: 'body-regex', source: '^ref:\\s+\\S+', flags: 'm', status: 200 }
+              : sensitivePath === '/backup.zip'
+                ? { type: 'body-includes', snippet: 'PK', status: 200 }
+                : { type: 'body-regex', source: '"[^"]*(?:password|passwd|secret|api[_-]?key|token|private[_-]?key|credential)[^"]*"\\s*:\\s*"[^"]+"', flags: 'i', status: 200 };
         activeCandidates.push({
           finding,
           signature: detection.signature,
+          firstExchange: response.rawExchange,
+          proof: fileProof,
           recheck: async () => {
             const secondResponse = await sendRequest({
               url: fileUrl,
@@ -1199,13 +1288,15 @@ export function createScanReportAgent({
               return {
                 reproduced: false,
                 evidence: `HTTP ${secondResponse.status}; sensitive file signature was not reproduced on the independent second request.`,
+                rawExchange: secondResponse.rawExchange,
                 reason:
                   'Second independent request did not reproduce the sensitive file signature.'
               };
             }
             return {
               reproduced: true,
-              evidence: `HTTP ${secondResponse.status}; strong signature "${secondDetection.signature}" reproduced on the independent second request (contents redacted).`
+              evidence: `HTTP ${secondResponse.status}; strong signature "${secondDetection.signature}" reproduced on the independent second request (contents redacted).`,
+              rawExchange: secondResponse.rawExchange
             };
           }
         });
@@ -1218,6 +1309,7 @@ export function createScanReportAgent({
       for (const [pageUrl, entries] of headerCandidatesByPage) {
         let secondDescriptorsBySignature = null;
         let secondErrorEvidence = null;
+        let secondExchange = null;
         if (budgetRemaining <= 0) {
           secondErrorEvidence = 'Request budget exhausted before verification GET.';
         } else {
@@ -1226,6 +1318,7 @@ export function createScanReportAgent({
               url: pageUrl,
               method: 'GET'
             });
+            secondExchange = secondResponse.rawExchange;
             const descriptors = checkHeadersAndCookies(pageUrl, {
               status: secondResponse.status,
               headers: secondResponse.headers
@@ -1240,10 +1333,11 @@ export function createScanReportAgent({
           }
         }
 
-        for (const { finding, descriptor } of entries) {
+        for (const { finding, descriptor, firstExchange } of entries) {
           let reproduced = false;
           let secondEvidence;
           let reason;
+          let proof;
           if (secondErrorEvidence) {
             secondEvidence = secondErrorEvidence;
             reason = 'Second independent request failed or was not sent.';
@@ -1260,11 +1354,29 @@ export function createScanReportAgent({
                 'Second independent request did not reproduce the same header/cookie observation.';
             }
           }
+          if (descriptor.type === 'cookie') {
+            proof = {
+              type: 'cookie-flags-missing',
+              flags: Array.isArray(descriptor.missingFlags)
+                ? [...descriptor.missingFlags]
+                : ['Secure', 'HttpOnly', 'SameSite'],
+              status: descriptor.status
+            };
+          } else {
+            proof = {
+              type: 'header-missing',
+              name: descriptor.header,
+              status: descriptor.status
+            };
+          }
           const record = applyVerification({
             finding,
             reproduced,
             secondEvidence,
-            reason
+            reason,
+            firstExchange: firstExchange || finding.raw_evidence,
+            secondExchange,
+            proof
           });
           verifications.push(record);
         }
@@ -1277,7 +1389,10 @@ export function createScanReportAgent({
             finding: candidate.finding,
             reproduced: false,
             secondEvidence: 'Request budget exhausted before verification request.',
-            reason: 'Second independent request was not sent because the request budget was exhausted.'
+            reason: 'Second independent request was not sent because the request budget was exhausted.',
+            firstExchange: candidate.firstExchange || candidate.finding.raw_evidence,
+            secondExchange: null,
+            proof: candidate.proof
           });
           verifications.push(record);
           continue;
@@ -1288,7 +1403,10 @@ export function createScanReportAgent({
             finding: candidate.finding,
             reproduced: outcome.reproduced === true,
             secondEvidence: outcome.evidence,
-            reason: outcome.reason
+            reason: outcome.reason,
+            firstExchange: candidate.firstExchange || candidate.finding.raw_evidence,
+            secondExchange: outcome.rawExchange,
+            proof: candidate.proof
           });
           verifications.push(record);
         } catch (error) {
@@ -1298,7 +1416,10 @@ export function createScanReportAgent({
             secondEvidence: `Verification request failed: ${sanitizeError(
               error
             )}`,
-            reason: 'Second independent request failed.'
+            reason: 'Second independent request failed.',
+            firstExchange: candidate.firstExchange || candidate.finding.raw_evidence,
+            secondExchange: null,
+            proof: candidate.proof
           });
           verifications.push(record);
         }

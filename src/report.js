@@ -1,4 +1,5 @@
 import { VERSION } from './plan.js';
+import { findingStrictlyVerified } from './web/strict-evidence.js';
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 
@@ -143,10 +144,9 @@ function findingVerification(finding) {
   const attempts = Number.isInteger(verification?.attempts) && verification.attempts > 0
     ? verification.attempts
     : 2;
-  const verified =
-    finding.verified === true ||
-    verification?.verified === true ||
-    (finding.verified !== false && verification?.reproduced === true);
+  // Strict rule: a verified badge requires raw first + second request/response
+  // evidence with a proof descriptor matching both real responses.
+  const verified = findingStrictlyVerified(finding);
   if (verified) {
     return { verified: true, label: `Verified ${attempts}/${attempts}` };
   }
@@ -265,9 +265,10 @@ function buildVerificationRows(verifications) {
       if (!isPlainObject(record)) {
         return '';
       }
-      const verified =
-        record.verified === true ||
-        record.reproduced === true;
+      const verified = findingStrictlyVerified({
+        verified: record.verified === true,
+        verification: record
+      });
       const attempts = Number.isInteger(record.attempts) ? record.attempts : 2;
       const findingId = firstString(record.findingId, record.id, `Verification ${index + 1}`);
       const playbookId = firstString(record.playbookId);

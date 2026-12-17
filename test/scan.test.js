@@ -320,6 +320,10 @@ test('scan engine finds and verifies reflected XSS and SQL injection on /search'
       assert.equal(verification.verified, true);
       assert.equal(verification.evidence.length, 2);
       assert.equal(typeof verification.checkedAt, 'string');
+      assert.equal(typeof verification.raw.first.response.status, 'number');
+      assert.equal(typeof verification.raw.second.response.status, 'number');
+      assert.equal(verification.raw.first.request.url, verification.raw.second.request.url);
+      assert.ok(verification.proof.matched_snippet.length > 0);
       assert.ok(
         report.findings.some((finding) => finding.id === verification.findingId)
       );

@@ -48,6 +48,22 @@ async function makeTempHome() {
   return { home, activeOpPath };
 }
 
+function strictVerificationFixture() {
+  const exchange = {
+    request: { method: 'GET', url: 'https://example.test/' },
+    response: { status: 200, headers: { 'content-type': 'text/html' }, body: 'demo proof' }
+  };
+  return {
+    attempts: 2,
+    reproduced: true,
+    verified: true,
+    evidence: ['Request 1: GET https://example.test/ -> HTTP 200', 'Request 2: GET https://example.test/ -> HTTP 200'],
+    checkedAt: '2026-01-01T00:00:01.000Z',
+    proof: { type: 'body-includes', snippet: 'demo', matched_snippet: 'demo' },
+    raw: { first: exchange, second: exchange }
+  };
+}
+
 function fixtureState() {
   const plan = [
     'scope',
@@ -91,7 +107,8 @@ function fixtureState() {
         description: 'Critical issue.',
         evidence: 'critical evidence',
         synthetic: false,
-        verified: true
+        verified: true,
+        verification: strictVerificationFixture()
       },
       {
         id: 'f-high',
@@ -100,7 +117,8 @@ function fixtureState() {
         description: 'High issue.',
         evidence: 'high evidence',
         synthetic: false,
-        verified: true
+        verified: true,
+        verification: strictVerificationFixture()
       },
       {
         id: 'f-medium',
@@ -153,7 +171,8 @@ function longEvidenceState() {
       url: 'https://example.test/very/long/request/path/abcdefghijklmnopqrstuvwxyz0123456789',
       status: 200,
       synthetic: false,
-      verified: true
+      verified: true,
+      verification: strictVerificationFixture()
     },
     ...fixtureState().findings.slice(1)
   ];

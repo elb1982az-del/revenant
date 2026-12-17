@@ -30,6 +30,22 @@ function ioWithInput(input = null) {
   };
 }
 
+function strictVerificationFixture() {
+  const exchange = {
+    request: { method: 'GET', url: 'https://example.test/' },
+    response: { status: 200, headers: { 'content-type': 'text/html' }, body: 'demo proof' }
+  };
+  return {
+    attempts: 2,
+    reproduced: true,
+    verified: true,
+    evidence: ['Request 1: GET https://example.test/ -> HTTP 200', 'Request 2: GET https://example.test/ -> HTTP 200'],
+    checkedAt: '2026-01-02T03:04:08.000Z',
+    proof: { type: 'body-includes', snippet: 'demo', matched_snippet: 'demo' },
+    raw: { first: exchange, second: exchange }
+  };
+}
+
 function sampleState() {
   return {
     schema: 'revenant.state.v1',
@@ -73,7 +89,7 @@ function sampleState() {
         stepId: 'report',
         synthetic: false,
         verified: true,
-        verification: { attempts: 2, reproduced: true, verified: true }
+        verification: strictVerificationFixture()
       },
       {
         id: 'f2',
@@ -103,11 +119,8 @@ function sampleState() {
         id: 'verify-f1',
         findingId: 'f1',
         playbookId: 'rest.input-validation',
-        attempts: 2,
-        reproduced: true,
-        verified: true,
-        evidence: ['first evidence', 'second evidence'],
-        checkedAt: '2026-01-02T03:04:08.000Z'
+        ...strictVerificationFixture(),
+        evidence: ['first evidence', 'second evidence']
       },
       {
         id: 'verify-f2',
@@ -160,13 +173,13 @@ test('generateReportHtml sorts findings by severity, verification, then syntheti
     engine: 'scan',
     status: 'completed',
     findings: [
-      { id: 'low-verified', title: 'Order Low Verified', severity: 'low', verified: true },
+      { id: 'low-verified', title: 'Order Low Verified', severity: 'low', verified: true, verification: strictVerificationFixture() },
       { id: 'info-synthetic', title: 'Order Info Synthetic', severity: 'info', synthetic: true },
       { id: 'critical-unverified', title: 'Order Critical Unverified', severity: 'critical', verified: false },
-      { id: 'high-synthetic', title: 'Order High Synthetic', severity: 'high', synthetic: true, verified: true },
-      { id: 'critical-verified', title: 'Order Critical Verified', severity: 'critical', verified: true },
-      { id: 'high-verified', title: 'Order High Verified', severity: 'high', verified: true },
-      { id: 'critical-verified-synthetic', title: 'Order Critical Verified Synthetic', severity: 'critical', synthetic: true, verified: true },
+      { id: 'high-synthetic', title: 'Order High Synthetic', severity: 'high', synthetic: true, verified: true, verification: strictVerificationFixture() },
+      { id: 'critical-verified', title: 'Order Critical Verified', severity: 'critical', verified: true, verification: strictVerificationFixture() },
+      { id: 'high-verified', title: 'Order High Verified', severity: 'high', verified: true, verification: strictVerificationFixture() },
+      { id: 'critical-verified-synthetic', title: 'Order Critical Verified Synthetic', severity: 'critical', synthetic: true, verified: true, verification: strictVerificationFixture() },
       { id: 'bogus', title: 'Order Bogus Severity', severity: 'not-a-severity' }
     ],
     steps: {}

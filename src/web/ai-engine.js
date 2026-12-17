@@ -358,7 +358,8 @@ function normalizeFinding(rawFinding, targetUrl, targetOrigin, index) {
     synthetic: false,
     source: 'ai',
     confirmed: true,
-    verified: typeof finding.verified === 'boolean' ? finding.verified : null,
+    // Never trust an AI/model verified claim; only raw two-request proof can verify.
+    verified: null,
     verification: null
   };
 }

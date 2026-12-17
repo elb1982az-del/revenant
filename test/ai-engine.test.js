@@ -317,7 +317,7 @@ test('AI agent runs real tool loop against local HTTP server and returns observe
     assert.equal(finding.synthetic, false);
     assert.equal(finding.source, 'ai');
     assert.equal(finding.confirmed, true);
-    assert.equal(finding.verified, true);
+    assert.equal(finding.verified, null);
     assert.equal(finding.verification, null);
     assert.equal(finding.severity, 'high');
     assert.match(finding.evidence, /HTTP 500/);
