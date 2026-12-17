@@ -576,6 +576,94 @@ function formatRecentFindings(findings) {
   });
 }
 
+function wrapText(text, width = 96) {
+  const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ');
+  if (words.length === 1 && words[0] === '') {
+    return [''];
+  }
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    if (current === '') {
+      current = word;
+    } else if ((current + ' ' + word).length <= width) {
+      current += ' ' + word;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current !== '') {
+    lines.push(current);
+  }
+  return lines.length ? lines : [''];
+}
+
+/**
+ * Full observed findings with description and evidence, straight from the
+ * saved state (synthetic placeholder stubs are excluded).
+ */
+function formatFindingsDetail(findings, options = {}) {
+  const color = options.color === true;
+  const list = Array.isArray(findings) ? findings : [];
+  const observed = list.filter(
+    (finding) =>
+      finding &&
+      typeof finding === 'object' &&
+      finding.synthetic !== true &&
+      typeof finding.severity === 'string' &&
+      SEVERITY_ORDER.includes(finding.severity.trim().toLowerCase())
+  );
+  if (observed.length === 0) {
+    return [paintText(UI.muted, '  (no observed findings with evidence in this state)', color)];
+  }
+  const sorted = [...observed].sort((a, b) => {
+    const sa = SEVERITY_ORDER.indexOf(a.severity.trim().toLowerCase());
+    const sb = SEVERITY_ORDER.indexOf(b.severity.trim().toLowerCase());
+    if (sa !== sb) return sa - sb;
+    const va = a.verified === true ? 0 : 1;
+    const vb = b.verified === true ? 0 : 1;
+    return va - vb;
+  });
+  const lines = [];
+  for (const finding of sorted) {
+    const sev = finding.severity.trim().toLowerCase();
+    const style = SEVERITY_STYLES[sev] ?? UI.text;
+    const verified =
+      finding.verified === true
+        ? paintText(UI.green, 'yes (verified)', color)
+        : finding.verified === false
+          ? paintText(UI.red, 'no (not reproduced)', color)
+          : paintText(UI.muted, 'not recorded', color);
+    const badge = paintText(style, `[${sev.toUpperCase()}]`, color);
+    const title = paintText(UI.bright, String(finding.title ?? finding.id ?? 'Finding'), color);
+    lines.push(`${badge} ${title}`);
+    const requestParts = [];
+    if (finding.method) requestParts.push(String(finding.method));
+    if (finding.url) requestParts.push(String(finding.url));
+    if (finding.status !== undefined && finding.status !== null) {
+      requestParts.push(`-> HTTP ${finding.status}`);
+    }
+    if (requestParts.length > 0) {
+      lines.push(`  URL      : ${paintText(UI.muted, requestParts.join(' '), color)}`);
+    }
+    lines.push(`  Verified : ${verified}`);
+    if (typeof finding.description === 'string' && finding.description !== '') {
+      const wrapped = wrapText(finding.description, 94);
+      lines.push(`  Details  : ${wrapped.join('\n             ')}`);
+    }
+    if (typeof finding.evidence === 'string' && finding.evidence !== '') {
+      const wrapped = wrapText(finding.evidence, 94);
+      const rendered = wrapped
+        .map((line) => paintText(UI.text, line, color))
+        .join('\n             ');
+      lines.push(`  Evidence : ${rendered}`);
+    }
+    lines.push('');
+  }
+  return lines;
+}
+
 function formatRecentSteps(state) {
   const items = [];
   if (state && Array.isArray(state.plan) && state.plan.length > 0) {
@@ -702,6 +790,15 @@ export function renderDashboard(stateOrOptions, options = {}) {
     styled.push(`  ${paint(UI.green, `✓ Verified: ${summary.verified} finding(s)`)}`);
     styled.push('');
 
+    styled.push(
+      ...renderRoundedBox(
+        'FINDINGS DETAIL (observed, with evidence)',
+        formatFindingsDetail(findings, { color: true }),
+        { color: true, minContentWidth: 96 }
+      )
+    );
+    styled.push('');
+
     const recentFindingsLines = findings.length
       ? findings.slice(-5).map((finding) => {
           const sev = String(finding?.severity ?? 'info').toLowerCase();
@@ -772,6 +869,11 @@ export function renderDashboard(stateOrOptions, options = {}) {
   severityRows.push(['Total', String(summary.total)]);
   lines.push(...renderTable(['Severity', 'Count'], severityRows));
   lines.push(`Verified: ${summary.verified} finding(s)`);
+  lines.push('');
+
+  lines.push(paint('1', 'Findings detail'));
+  lines.push('---------------');
+  lines.push(...formatFindingsDetail(findings, { color: false }));
   lines.push('');
 
   lines.push(paint('1', 'Recent findings'));
