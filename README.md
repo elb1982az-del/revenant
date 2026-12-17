@@ -101,6 +101,8 @@ The CLI prints:
 - Findings grouped by severity as a bullet list, selected playbooks, plain-English exploit results, and the saved state path.
 - A short "Next steps" hint after each completed run.
 
+The `menu`, `dashboard`, and `status` dashboards auto-adapt to the terminal width. Wide terminals keep the boxed tables; narrow terminals (under 72 columns) switch to a compact key:value layout with wrapped URLs and evidence. Override the detected width with `REVENANT_WIDTH` (clamped to 32..120) or the `--width <n>` flag on `status`/`dashboard`/`menu`.
+
 State is written atomically as JSON with schema `revenant.state.v1` to `--state` (default `/opt/revenant/state/revenant-state.json`). It records target, engine, concurrency, plan steps, step statuses/summaries/findings, aggregated findings/playbooks/verifications, and ordered events. The state file contains no API keys; deterministic exploit findings redact password and cookie values, while autonomous AI evidence is stored as returned.
 
 Exit codes: `0` help/version or successful completed run; `1` plan denied/EOF or dispatch failure/blocked steps; `2` usage, target, engine configuration, or report state errors. Errors are concise and prefixed `Error:`.
@@ -159,6 +161,7 @@ cp .env.example .env
 | `REVENANT_AI_MAX_RESPONSE_BYTES` | Optional response-size cap in bytes |
 | `REVENANT_AI_MAX_REQUEST_BODY_BYTES` / `REVENANT_AI_MAX_BODY_BYTES` | Optional request-body-size cap in bytes |
 | `REVENANT_AI_MAX_REDIRECTS` | Optional redirect-count cap |
+| `REVENANT_WIDTH` | Override dashboard width (auto-detected terminal width, clamped to 32..120) |
 
 Environment values already set in the shell win over `.env` values.
 

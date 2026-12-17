@@ -111,6 +111,51 @@ function visibleLength(value) {
   return Array.from(stripAnsi(value)).length;
 }
 
+function textWidth(value) {
+  return Array.from(String(value ?? '')).length;
+}
+
+function sliceToWidth(value, width) {
+  return Array.from(String(value ?? '')).slice(0, Math.max(0, width)).join('');
+}
+
+function sliceFromWidth(value, width) {
+  return Array.from(String(value ?? '')).slice(Math.max(0, width)).join('');
+}
+
+const MIN_TERMINAL_WIDTH = 32;
+const MAX_TERMINAL_WIDTH = 120;
+const COMPACT_WIDTH = 72;
+
+function normalizeWidth(value, fallback = 80) {
+  const parsed =
+    typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.max(
+    MIN_TERMINAL_WIDTH,
+    Math.min(MAX_TERMINAL_WIDTH, Math.trunc(parsed))
+  );
+}
+
+/**
+ * Resolve the dashboard width from injectable IO, environment, or the
+ * terminal attached to stdout, clamped to a readable 32..120 range.
+ */
+export function getTerminalWidth(io = {}) {
+  const env = io.env ?? process.env;
+  const stdout = io.stdout ?? process.stdout;
+  const raw =
+    io.width ??
+    io.columns ??
+    env?.REVENANT_WIDTH ??
+    env?.COLUMNS ??
+    stdout?.columns ??
+    80;
+  return normalizeWidth(raw);
+}
+
 function padCellAnsi(value, width) {
   const text = String(value ?? '');
   const length = visibleLength(text);
@@ -577,26 +622,100 @@ function formatRecentFindings(findings) {
 }
 
 function wrapText(text, width = 96) {
-  const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ');
-  if (words.length === 1 && words[0] === '') {
+  const max = Math.max(1, Math.floor(Number(width) || 1));
+  const normalized = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (normalized === '') {
     return [''];
   }
   const lines = [];
   let current = '';
-  for (const word of words) {
-    if (current === '') {
-      current = word;
-    } else if ((current + ' ' + word).length <= width) {
-      current += ' ' + word;
-    } else {
-      lines.push(current);
-      current = word;
+  for (const word of normalized.split(' ')) {
+    let rest = word;
+    while (rest !== '') {
+      if (current === '') {
+        if (textWidth(rest) <= max) {
+          current = rest;
+          rest = '';
+        } else {
+          lines.push(sliceToWidth(rest, max));
+          rest = sliceFromWidth(rest, max);
+        }
+      } else if (textWidth(current) + 1 + textWidth(rest) <= max) {
+        current += ` ${rest}`;
+        rest = '';
+      } else {
+        lines.push(current);
+        current = '';
+      }
     }
   }
   if (current !== '') {
     lines.push(current);
   }
   return lines.length ? lines : [''];
+}
+
+/**
+ * Wrap text beneath a fixed prefix. The first line accounts for the prefix
+ * width and continuation lines use a small, fixed indent so long URLs and
+ * evidence never overflow the assigned width.
+ */
+function wrapWithPrefix(prefix, text, width, indent = '  ') {
+  const prefixText = String(prefix ?? '');
+  const normalized = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (normalized === '') {
+    return [prefixText.trimEnd()];
+  }
+  const firstCap = Math.max(1, width - textWidth(prefixText));
+  const nextCap = Math.max(1, width - textWidth(indent));
+  const chunks = [];
+  let current = '';
+  let cap = firstCap;
+  const flush = () => {
+    if (current !== '') {
+      chunks.push(current);
+      current = '';
+    }
+  };
+  for (const word of normalized.split(' ')) {
+    let rest = word;
+    while (rest !== '') {
+      if (current === '') {
+        if (textWidth(rest) <= cap) {
+          current = rest;
+          rest = '';
+        } else {
+          chunks.push(sliceToWidth(rest, cap));
+          rest = sliceFromWidth(rest, cap);
+          cap = nextCap;
+        }
+      } else if (textWidth(current) + 1 + textWidth(rest) <= cap) {
+        current += ` ${rest}`;
+        rest = '';
+      } else {
+        flush();
+        cap = nextCap;
+      }
+    }
+  }
+  flush();
+  return chunks.map((chunk, index) =>
+    index === 0 ? prefixText + chunk : indent + chunk
+  );
+}
+
+function compactKeyValue(label, value, width, color, valueCode = UI.text) {
+  const prefix = `${label}: `;
+  return wrapWithPrefix(prefix, value, width).map((line, index) => {
+    if (index === 0) {
+      const rest = sliceFromWidth(line, textWidth(prefix));
+      return (
+        paintText(UI.heading, prefix, color) +
+        paintText(valueCode, rest, color)
+      );
+    }
+    return paintText(valueCode, line, color);
+  });
 }
 
 /**
@@ -664,6 +783,302 @@ function formatFindingsDetail(findings, options = {}) {
   return lines;
 }
 
+function formatFindingsDetailCompact(findings, options = {}) {
+  const color = options.color === true;
+  const width = normalizeWidth(options.width, 80);
+  const list = Array.isArray(findings) ? findings : [];
+  const observed = list.filter(
+    (finding) =>
+      finding &&
+      typeof finding === 'object' &&
+      finding.synthetic !== true &&
+      typeof finding.severity === 'string' &&
+      SEVERITY_ORDER.includes(finding.severity.trim().toLowerCase())
+  );
+  if (observed.length === 0) {
+    return [
+      paintText(
+        UI.muted,
+        '(no observed findings with evidence in this state)',
+        color
+      )
+    ];
+  }
+  const sorted = [...observed].sort((a, b) => {
+    const sa = SEVERITY_ORDER.indexOf(a.severity.trim().toLowerCase());
+    const sb = SEVERITY_ORDER.indexOf(b.severity.trim().toLowerCase());
+    if (sa !== sb) return sa - sb;
+    const va = a.verified === true ? 0 : 1;
+    const vb = b.verified === true ? 0 : 1;
+    return va - vb;
+  });
+  const blocks = [];
+  for (const finding of sorted) {
+    const sev = finding.severity.trim().toLowerCase();
+    const style = SEVERITY_STYLES[sev] ?? UI.text;
+    const badge = `[${sev.toUpperCase()}]`;
+    const titlePrefix = `${badge} `;
+    const title = String(finding.title ?? finding.id ?? 'Finding');
+    const block = [];
+    const titleLines = wrapWithPrefix(titlePrefix, title, width);
+    titleLines.forEach((line, index) => {
+      if (index === 0) {
+        const rest = sliceFromWidth(line, textWidth(titlePrefix));
+        block.push(
+          paintText(style, badge, color) +
+            ' ' +
+            paintText(UI.bright, rest, color)
+        );
+      } else {
+        block.push(paintText(UI.bright, line, color));
+      }
+    });
+
+    const requestParts = [];
+    if (finding.method) requestParts.push(String(finding.method));
+    if (finding.url) requestParts.push(String(finding.url));
+    if (finding.status !== undefined && finding.status !== null) {
+      requestParts.push(`-> HTTP ${finding.status}`);
+    }
+    if (requestParts.length > 0) {
+      block.push(
+        ...compactKeyValue(
+          'URL',
+          requestParts.join(' '),
+          width,
+          color,
+          UI.muted
+        )
+      );
+    }
+
+    const verifiedText =
+      finding.verified === true
+        ? 'yes'
+        : finding.verified === false
+          ? 'no'
+          : 'not recorded';
+    const verifiedCode =
+      finding.verified === true
+        ? UI.green
+        : finding.verified === false
+          ? UI.red
+          : UI.muted;
+    block.push(
+      ...compactKeyValue('Verified', verifiedText, width, color, verifiedCode)
+    );
+
+    if (typeof finding.description === 'string' && finding.description !== '') {
+      block.push(
+        ...compactKeyValue('Details', finding.description, width, color, UI.text)
+      );
+    }
+    if (typeof finding.evidence === 'string' && finding.evidence !== '') {
+      block.push(
+        ...compactKeyValue('Evidence', finding.evidence, width, color, UI.text)
+      );
+    }
+    blocks.push(block);
+  }
+  return blocks.flatMap((block, index) => (index === 0 ? block : ['', ...block]));
+}
+
+/**
+ * Compact dashboard for narrow terminals. Every rendered line is guaranteed
+ * to fit within the assigned width, with at most a two-space indent.
+ */
+function renderCompactDashboard(context) {
+  const {
+    state,
+    color,
+    width,
+    target,
+    engine,
+    status,
+    elapsedMs,
+    pid,
+    findings,
+    operators,
+    summary
+  } = context;
+  const lines = [];
+  const push = (...items) => {
+    for (const item of items) {
+      lines.push(item);
+    }
+  };
+
+  const title = color
+    ? paintText(UI.title, 'REVENANT // OPERATIONS', true)
+    : 'Revenant Management Dashboard';
+  push(title);
+  for (const line of wrapText('Authorized assessment console', width)) {
+    push(paintText(UI.muted, line, color));
+  }
+  push('');
+
+  push(paintText(UI.heading, 'Operation', color));
+  push(...compactKeyValue('Target', target, width, color, UI.text));
+  push(...compactKeyValue('Engine', engine, width, color, UI.text));
+  const statusStyle = (STATUS_PILLS[status] ?? STATUS_PILLS.UNKNOWN).style;
+  const statusGlyph = (STATUS_PILLS[status] ?? STATUS_PILLS.UNKNOWN).glyph;
+  push(
+    paintText(UI.heading, 'State: ', color) +
+      paintText(statusStyle, `${statusGlyph} ${status}`, color)
+  );
+  push(
+    paintText(UI.heading, 'Elapsed: ', color) +
+      paintText(UI.text, formatElapsed(elapsedMs), color)
+  );
+  push(
+    paintText(UI.heading, 'PID: ', color) + paintText(UI.text, String(pid), color)
+  );
+  push('');
+
+  push(paintText(UI.heading, 'Operators', color));
+  for (const operator of operators) {
+    const entry =
+      OPERATOR_STATUS_STYLES[operator.status] ?? OPERATOR_STATUS_STYLES.idle;
+    const headPrefix = `${entry.glyph} ${operator.name} — `;
+    const headLines = wrapWithPrefix(headPrefix, operator.phase, width);
+    const renderedHead = headLines.map((line, index) => {
+      if (index === 0) {
+        const prefixWidth = textWidth(headPrefix);
+        return (
+          paintText(entry.style, sliceToWidth(line, prefixWidth), color) +
+          paintText(UI.muted, sliceFromWidth(line, prefixWidth), color)
+        );
+      }
+      return paintText(UI.muted, line, color);
+    });
+
+    const progressText = `${operator.progress}%`;
+    const secondBaseWidth = 2 + textWidth(entry.label) + 2;
+    const barSpace =
+      width - secondBaseWidth - 1 - textWidth(progressText);
+    const barWidth = Math.max(0, Math.min(8, barSpace));
+    const barText =
+      barWidth >= 2
+        ? `${progressBar(operator.progress, barWidth, color, entry.style)} `
+        : '';
+    const singleLineWidth =
+      textWidth(headPrefix) +
+      textWidth(operator.phase) +
+      2 +
+      textWidth(entry.label) +
+      2 +
+      barWidth +
+      (barWidth > 0 ? 1 : 0) +
+      textWidth(progressText);
+    const secondLine =
+      '  ' +
+      paintText(entry.style, entry.label, color) +
+      '  ' +
+      barText +
+      paintText(UI.text, progressText, color);
+
+    if (singleLineWidth <= width) {
+      push(
+        paintText(entry.style, `${entry.glyph} ${operator.name}`, color) +
+          paintText(UI.muted, ` — ${operator.phase}`, color) +
+          '  ' +
+          paintText(entry.style, entry.label, color) +
+          '  ' +
+          barText +
+          paintText(UI.text, progressText, color)
+      );
+    } else {
+      push(...renderedHead);
+      push(secondLine);
+    }
+  }
+  push('');
+
+  push(paintText(UI.heading, 'Findings by severity', color));
+  const maxCount = Math.max(
+    1,
+    ...SEVERITY_ORDER.map((severity) => summary.counts[severity])
+  );
+  for (const severity of SEVERITY_ORDER) {
+    const count = summary.counts[severity];
+    const label = severity.charAt(0).toUpperCase() + severity.slice(1);
+    const style = SEVERITY_STYLES[severity];
+    const baseWidth = textWidth(`${label}: ${count}`);
+    const barWidth = 6;
+    let line =
+      paintText(UI.heading, `${label}: `, color) +
+      paintText(style, String(count), color);
+    if (baseWidth + 1 + barWidth <= width) {
+      line +=
+        ' ' +
+        progressBar(
+          Math.round((count / maxCount) * 100),
+          barWidth,
+          color,
+          style
+        );
+    }
+    push(line);
+  }
+  push(
+    paintText(UI.heading, 'Total: ', color) +
+      paintText(UI.bright, String(summary.total), color)
+  );
+  push(
+    paintText(UI.heading, 'Verified: ', color) +
+      paintText(UI.green, String(summary.verified), color)
+  );
+  push('');
+
+  push(paintText(UI.heading, 'Findings detail', color));
+  push('');
+  push(...formatFindingsDetailCompact(findings, { color, width }));
+  push('');
+
+  push(paintText(UI.heading, 'Recent steps', color));
+  const stepEntries =
+    context.state?.steps && typeof context.state.steps === 'object'
+      ? Object.entries(context.state.steps)
+      : [];
+  if (stepEntries.length === 0) {
+    push(paintText(UI.muted, '  - none', color));
+  } else {
+    for (const [stepId, step] of stepEntries.slice(-5)) {
+      const st = String(step?.status ?? 'pending');
+      const glyph =
+        st === 'completed'
+          ? '✓'
+          : st === 'failed'
+            ? '✕'
+            : st === 'running'
+              ? '●'
+              : '○';
+      const style =
+        st === 'completed'
+          ? UI.green
+          : st === 'failed'
+            ? UI.red
+            : st === 'running'
+              ? UI.yellow
+              : UI.muted;
+      const prefix = `  ${glyph} `;
+      const wrapped = wrapWithPrefix(prefix, `${stepId}: ${st}`, width);
+      wrapped.forEach((line, index) => {
+        if (index === 0) {
+          push(
+            paintText(style, prefix, color) +
+              paintText(UI.text, sliceFromWidth(line, textWidth(prefix)), color)
+          );
+        } else {
+          push(paintText(UI.text, line, color));
+        }
+      });
+    }
+  }
+
+  return lines.join('\n');
+}
+
 function formatRecentSteps(state) {
   const items = [];
   if (state && Array.isArray(state.plan) && state.plan.length > 0) {
@@ -692,6 +1107,7 @@ export function renderDashboard(stateOrOptions, options = {}) {
   let state = null;
   let activeOp = null;
   let color = false;
+  let width = 80;
   let currentMs = nowMsValue(options.now);
 
   if (
@@ -705,11 +1121,15 @@ export function renderDashboard(stateOrOptions, options = {}) {
     state = stateOrOptions.state ?? null;
     activeOp = stateOrOptions.activeOp ?? null;
     color = stateOrOptions.color === true;
+    width = normalizeWidth(
+      stateOrOptions.width ?? stateOrOptions.columns ?? 80
+    );
     currentMs = nowMsValue(stateOrOptions.now);
   } else {
     state = stateOrOptions ?? null;
     activeOp = options.activeOp ?? null;
     color = options.color === true;
+    width = normalizeWidth(options.width ?? options.columns ?? 80);
     currentMs = nowMsValue(options.now);
   }
 
@@ -729,6 +1149,22 @@ export function renderDashboard(stateOrOptions, options = {}) {
   const findings = Array.isArray(state?.findings) ? state.findings : [];
   const operators = computeOperators(state);
   const summary = computeFindingsSummary(findings);
+
+  if (width < COMPACT_WIDTH) {
+    return renderCompactDashboard({
+      state,
+      color,
+      width,
+      target,
+      engine,
+      status,
+      elapsedMs,
+      pid,
+      findings,
+      operators,
+      summary
+    });
+  }
 
   if (color) {
     const styled = [];
@@ -1200,6 +1636,7 @@ async function viewStatus(io, activeState) {
       activeOp,
       now: nowMsValue(io.now),
       color: shouldUseColor(io, stdout),
+      width: getTerminalWidth(io),
       statePath
     })}\n\n`
   );
@@ -1212,6 +1649,7 @@ async function viewStatus(io, activeState) {
 export async function runMenu(io = {}) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
+  const width = getTerminalWidth(io);
   const terminal = Boolean(stdin.isTTY && stdout.isTTY);
   const reader = createLineReader(stdin, stdout, terminal);
   const restored =
@@ -1224,7 +1662,8 @@ export async function runMenu(io = {}) {
     state: null,
     activeOp: activeState.current,
     now: nowMsValue(io.now),
-    color: shouldUseColor(io, stdout)
+    color: shouldUseColor(io, stdout),
+    width
   })}\n\n`);
 
   const color = shouldUseColor(io, stdout);
@@ -1236,12 +1675,20 @@ export async function runMenu(io = {}) {
         );
         menuLines.push('');
         menuLines.push(paintText(UI.muted, 'Press 1-4, then Enter', true));
-        stdout.write(
-          `${renderRoundedBox('MANAGEMENT MENU', menuLines, {
-            color: true,
-            minContentWidth: 62
-          }).join('\n')}\n`
-        );
+        if (width >= COMPACT_WIDTH) {
+          stdout.write(
+            `${renderRoundedBox('MANAGEMENT MENU', menuLines, {
+              color: true,
+              minContentWidth: Math.min(62, width - 4)
+            }).join('\n')}\n`
+          );
+        } else {
+          const compactMenu = [
+            paintText(UI.title, 'MANAGEMENT MENU', true),
+            ...menuLines
+          ];
+          stdout.write(`${compactMenu.join('\n')}\n`);
+        }
       } else {
         stdout.write('Management Menu\n---------------\n');
         for (const choice of MENU_CHOICES) {
@@ -1350,6 +1797,7 @@ export async function showStatus(io = {}) {
       activeOp: relevantActiveOp,
       now: nowMsValue(io.now),
       color: shouldUseColor(io, stdout),
+      width: getTerminalWidth(io),
       statePath
     })}\n`
   );

@@ -10,6 +10,7 @@ import {
   MENU_CHOICES,
   computeOperators,
   computeFindingsSummary,
+  getTerminalWidth,
   renderDashboard,
   runMenu,
   showStatus,
@@ -130,6 +131,43 @@ function fixtureState() {
       }
     ]
   };
+}
+
+function longEvidenceState() {
+  const state = fixtureState();
+  state.target = {
+    kind: 'url',
+    url: 'https://example.test/very/long/path/with/many/segments?token=abcdefghijklmnopqrstuvwxyz0123456789'
+  };
+  state.findings = [
+    {
+      id: 'f-critical-long',
+      title:
+        'Critical fixture finding with a long descriptive title for narrow terminals',
+      severity: 'critical',
+      description:
+        'Critical issue with a long description that should wrap cleanly across narrow lines.',
+      evidence:
+        'critical evidence with a long URL https://example.test/evidence/abcdefghijklmnopqrstuvwxyz0123456789?proof=verified and trailing words',
+      method: 'GET',
+      url: 'https://example.test/very/long/request/path/abcdefghijklmnopqrstuvwxyz0123456789',
+      status: 200,
+      synthetic: false,
+      verified: true
+    },
+    ...fixtureState().findings.slice(1)
+  ];
+  return state;
+}
+
+function stripAnsiText(value) {
+  return String(value).replace(/\x1b\[[0-9;]*m/g, '');
+}
+
+function visibleLineWidths(text) {
+  return stripAnsiText(text)
+    .split('\n')
+    .map((line) => Array.from(line).length);
 }
 
 function fakeChild(pid = 4242) {
@@ -393,6 +431,126 @@ test('dashboard derives operators and severity counts from actual state', () => 
   assert.match(text, /Verified: 2 finding\(s\)/);
   assert.match(text, /Info fixture finding/);
   assert.match(text, /report: completed/);
+});
+
+test('dashboard compact color layout stays within width 40 and includes key fields', () => {
+  const state = longEvidenceState();
+  const text = renderDashboard(state, {
+    width: 40,
+    color: true,
+    now: Date.parse('2026-01-01T00:00:12.122Z')
+  });
+  assert.equal(text.includes('\u001b['), true);
+  for (const width of visibleLineWidths(text)) {
+    assert.ok(width <= 40, `compact color line exceeds width 40: ${width}`);
+  }
+  const plain = stripAnsiText(text);
+  assert.ok(plain.includes('Target:'));
+  assert.ok(plain.includes('Engine:'));
+  assert.ok(plain.includes('Operators'));
+  assert.ok(plain.includes('Findings by severity'));
+  assert.ok(plain.includes('Verified:'));
+  assert.ok(plain.includes('[CRITICAL]'));
+  assert.ok(plain.includes('Critical fixture finding'));
+  assert.ok(plain.includes('High fixture finding'));
+  assert.ok(plain.includes('Details:'));
+  assert.ok(plain.includes('Evidence:'));
+  assert.ok(plain.includes('critical evidence with a long'));
+  assert.ok(plain.includes('trailing words'));
+  assert.equal(plain.includes('Recent findings'), false);
+});
+
+test('dashboard compact plain layout stays within width 40 without ANSI tables', () => {
+  const state = longEvidenceState();
+  const text = renderDashboard(state, {
+    width: 40,
+    color: false,
+    now: Date.parse('2026-01-01T00:00:12.122Z')
+  });
+  assert.equal(text.includes('\u001b['), false);
+  for (const width of visibleLineWidths(text)) {
+    assert.ok(width <= 40, `compact plain line exceeds width 40: ${width}`);
+  }
+  assert.ok(text.includes('Target:'));
+  assert.ok(text.includes('Engine:'));
+  assert.ok(text.includes('Operators'));
+  assert.ok(text.includes('Findings by severity'));
+  assert.ok(text.includes('Verified:'));
+  assert.ok(text.includes('[CRITICAL]'));
+  assert.ok(text.includes('Details:'));
+  assert.ok(text.includes('Evidence:'));
+  assert.equal(text.includes('+---'), false);
+  assert.equal(text.includes('Recent findings'), false);
+});
+
+test('dashboard wraps long URLs and evidence without overflow at width 36', () => {
+  const state = longEvidenceState();
+  for (const color of [true, false]) {
+    const text = renderDashboard(state, {
+      width: 36,
+      color,
+      now: Date.parse('2026-01-01T00:00:12.122Z')
+    });
+    for (const width of visibleLineWidths(text)) {
+      assert.ok(width <= 36, `width 36 line exceeds bound (${color}): ${width}`);
+    }
+    const plain = stripAnsiText(text);
+    assert.ok(plain.includes('example.test'));
+    assert.ok(plain.includes('trailing words'));
+  }
+});
+
+test('dashboard keeps wide table layout at width 72 and above', () => {
+  const state = fixtureState();
+  const wide = renderDashboard(state, {
+    width: 72,
+    color: false,
+    now: Date.parse('2026-01-01T00:00:15.000Z')
+  });
+  assert.match(wide, /\|\s*Critical\s*\|\s*1\s*\|/);
+  assert.match(wide, /\|\s*Total\s*\|\s*5\s*\|/);
+  assert.match(wide, /\+-+\+/);
+  assert.match(wide, /Recent findings/);
+});
+
+test('terminal width helper honors io, env, columns and clamps to 32..120', () => {
+  assert.equal(getTerminalWidth({ width: 40, env: { REVENANT_WIDTH: '60' } }), 40);
+  assert.equal(getTerminalWidth({ columns: 55, env: { REVENANT_WIDTH: '60' } }), 55);
+  assert.equal(getTerminalWidth({ env: { REVENANT_WIDTH: '60', COLUMNS: '90' } }), 60);
+  assert.equal(getTerminalWidth({ env: { COLUMNS: '90' } }), 90);
+  assert.equal(getTerminalWidth({ env: { REVENANT_WIDTH: '5' } }), 32);
+  assert.equal(getTerminalWidth({ env: { REVENANT_WIDTH: '999' } }), 120);
+  assert.equal(getTerminalWidth({ env: {} }), 80);
+});
+
+test('status CLI honors REVENANT_WIDTH and --width overrides', async () => {
+  const { home, activeOpPath } = await makeTempHome();
+  const dir = await mkdtemp(path.join(tmpdir(), 'revenant-width-state-'));
+  const statePath = path.join(dir, 'state.json');
+  await writeFile(statePath, JSON.stringify(longEvidenceState()), 'utf8');
+
+  const envIo = createIo([], {
+    env: { HOME: home, REVENANT_WIDTH: '40' },
+    activeOpPath
+  });
+  assert.equal(await run(['status', '--state', statePath], envIo), 0);
+  assert.match(envIo.out(), /Target:/);
+  for (const width of visibleLineWidths(envIo.out())) {
+    assert.ok(width <= 40, `REVENANT_WIDTH=40 output exceeds bound: ${width}`);
+  }
+
+  const flagIo = createIo([], {
+    env: { HOME: home },
+    activeOpPath
+  });
+  assert.equal(
+    await run(['status', '--state', statePath, '--width', '44'], flagIo),
+    0
+  );
+  assert.match(flagIo.out(), /Target:/);
+  for (const width of visibleLineWidths(flagIo.out())) {
+    assert.ok(width <= 44, `--width 44 output exceeds bound: ${width}`);
+  }
 });
 
 test('one-shot status command and dashboard --once print the fixture dashboard', async () => {

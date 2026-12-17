@@ -42,8 +42,8 @@ export const USAGE = [
   'Usage: revenant <target> [options]',
   '       revenant <engine> <target> [options]',
   '       revenant menu | dashboard',
-  '       revenant status [--state <path>]',
-  '       revenant dashboard --once [--state <path>]',
+  '       revenant status [--state <path>] [--width <n>]',
+  '       revenant dashboard --once [--state <path>] [--width <n>]',
   '       revenant report <state.json> [--out <file.html>]',
   '       revenant test-live <url> [--insecure]',
   '       revenant install [--dry-run]',
@@ -84,6 +84,7 @@ export const USAGE = [
   '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
   '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, scan, or test-live)',
   '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
+  '  --width <n>           Dashboard width override, 32..120 (default: terminal width)',
   '  --help                Show this help message and exit',
   '  --version             Show the version and exit',
   '',
@@ -775,6 +776,7 @@ function parseManagementArguments(argv) {
   let once = false;
   let insecure = false;
   let help = false;
+  let width = null;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--once') {
@@ -787,6 +789,26 @@ function parseManagementArguments(argv) {
     }
     if (arg === '--help' || arg === '-h') {
       help = true;
+      continue;
+    }
+    if (arg.startsWith('--width')) {
+      const inline = arg.startsWith('--width=') ? arg.slice('--width='.length) : undefined;
+      if (arg !== '--width' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      if (inline !== undefined) {
+        if (inline === '') {
+          return { error: 'option --width requires a value.' };
+        }
+        width = inline;
+        continue;
+      }
+      const next = argv[index + 1];
+      if (next === undefined || next.startsWith('-')) {
+        return { error: 'option --width requires a value.' };
+      }
+      width = next;
+      index += 1;
       continue;
     }
     if (arg.startsWith('--state')) {
@@ -817,7 +839,7 @@ function parseManagementArguments(argv) {
     }
     statePath = arg;
   }
-  return { statePath, once, insecure, help };
+  return { statePath, once, insecure, help, width };
 }
 
 async function runStatusCommand(argv, io, { onceOnly = false } = {}) {
@@ -830,9 +852,10 @@ async function runStatusCommand(argv, io, { onceOnly = false } = {}) {
   }
   if (parsed.help) {
     stdout.write(
-      'Usage: revenant status [--state <path>]\n' +
-        '       revenant dashboard --once [--state <path>]\n\n' +
-        'Print the one-shot management dashboard for a state file or the active operation.\n'
+      'Usage: revenant status [--state <path>] [--width <n>]\n' +
+        '       revenant dashboard --once [--state <path>] [--width <n>]\n\n' +
+        'Print the one-shot management dashboard for a state file or the active operation.\n' +
+        'The dashboard adapts to the terminal width; --width or REVENANT_WIDTH overrides it.\n'
     );
     return 0;
   }
@@ -843,7 +866,8 @@ async function runStatusCommand(argv, io, { onceOnly = false } = {}) {
     ...io,
     stdout,
     stderr,
-    ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {})
+    ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {}),
+    ...(parsed.width !== null ? { width: parsed.width } : {})
   });
 }
 
@@ -865,8 +889,9 @@ export async function run(argv, io = {}) {
     }
     if (parsed.help) {
       stdout.write(
-        'Usage: revenant menu\n       revenant dashboard\n\n' +
-          'Interactive management menu: start an operation (with plan approval), view status, stop it, or exit.\n'
+        'Usage: revenant menu [--width <n>]\n       revenant dashboard [--width <n>]\n\n' +
+          'Interactive management menu: start an operation (with plan approval), view status, stop it, or exit.\n' +
+          'The dashboard adapts to the terminal width; --width or REVENANT_WIDTH overrides it.\n'
       );
       return 0;
     }
@@ -877,6 +902,7 @@ export async function run(argv, io = {}) {
       stderr,
       env,
       ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {}),
+      ...(parsed.width !== null ? { width: parsed.width } : {}),
       ...(parsed.insecure ? { insecure: true } : {})
     });
   }
@@ -897,9 +923,10 @@ export async function run(argv, io = {}) {
     }
     if (parsed.help) {
       stdout.write(
-        'Usage: revenant dashboard [--once] [--state <path>]\n\n' +
+        'Usage: revenant dashboard [--once] [--state <path>] [--width <n>]\n\n' +
           'Without --once, opens the interactive management menu (same as menu).\n' +
-          'With --once, prints the one-shot status dashboard.\n'
+          'With --once, prints the one-shot status dashboard.\n' +
+          'The dashboard adapts to the terminal width; --width or REVENANT_WIDTH overrides it.\n'
       );
       return 0;
     }
@@ -910,6 +937,7 @@ export async function run(argv, io = {}) {
       stderr,
       env,
       ...(parsed.statePath !== null ? { statePath: parsed.statePath } : {}),
+      ...(parsed.width !== null ? { width: parsed.width } : {}),
       ...(parsed.insecure ? { insecure: true } : {})
     });
   }
