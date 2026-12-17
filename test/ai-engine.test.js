@@ -1169,3 +1169,61 @@ test('AI trace records redacted steps/tools/results with durations and stays bou
   assert.equal(many.aiTrace.length, 200);
   assert.ok(many.aiTrace.some((entry) => entry.type === 'tool_result'));
 });
+
+test('AI agent kali_tool adapter returns only strictly verified tool findings', async () => {
+  const fetchCalls = [];
+  const execCalls = [];
+  const execFileImpl = (command, args, options, callback) => {
+    execCalls.push({ command, args: [...args] });
+    if (command === 'which') {
+      callback(null, `/usr/bin/${args[0]}\n`, '');
+      return;
+    }
+    callback(null, 'https://example.test [200 OK] HTTPServer[nginx], Title[Example]\n', '');
+  };
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    fetchCalls.push(body);
+    if (fetchCalls.length === 1) {
+      return fakeResponse({
+        payload: toolCallMessage([
+          {
+            id: 'call_kali_whatweb',
+            type: 'function',
+            function: { name: 'kali_tool', arguments: JSON.stringify({ tool: 'whatweb' }) }
+          }
+        ])
+      });
+    }
+    const toolMessage = [...body.messages].reverse().find((message) => message.role === 'tool');
+    assert.ok(toolMessage);
+    const toolResult = JSON.parse(toolMessage.content);
+    assert.equal(toolResult.tool, 'whatweb');
+    assert.equal(toolResult.findings.length, 1);
+    assert.equal(toolResult.findings[0].verified, true);
+    return fakeResponse({
+      payload: toolCallMessage([
+        finishCall('whatweb fingerprint observed and verified.', [])
+      ])
+    });
+  };
+  const agent = createAiEngine({
+    apiKey: 'test-key-not-real',
+    fetchImpl,
+    execFileImpl,
+    maxToolCalls: 6
+  });
+  const context = {
+    target: { url: 'https://example.test/', origin: 'https://example.test' },
+    step: { id: 'report', title: 'Findings and reporting', description: 'Report.' },
+    prerequisites: []
+  };
+  const result = await agent(context);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].tool, 'whatweb');
+  assert.equal(result.findings[0].verified, true);
+  assert.equal(result.verifications.length, 1);
+  assert.equal(result.verifications[0].reproduced, true);
+  assert.match(result.verifications[0].raw.first.response.body, /HTTPServer/);
+  assert.equal(execCalls.filter((call) => call.command === 'whatweb').length, 2);
+});

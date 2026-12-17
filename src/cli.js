@@ -28,6 +28,12 @@ import { DEFAULT_STATE_PATH, runDispatcher } from './dispatcher.js';
 import { loadEnv } from './env.js';
 import { generateReportHtml, validateReportState } from './report.js';
 import { runMenu, showStatus } from './menu.js';
+import {
+  KALI_TOOL_NAMES,
+  listKaliAdapters,
+  runKaliAdapter,
+  toolPlanLines
+} from './tools/kali-adapters.js';
 
 export const ENGINE_ALIASES = new Set([
   'ai',
@@ -46,6 +52,7 @@ export const USAGE = [
   '       revenant dashboard --once [--state <path>] [--width <n>]',
   '       revenant report <state.json> [--out <file.html>]',
   '       revenant test-live <url> [--insecure]',
+  '       revenant tools <target> [--tool <name[,name]>] [--timeout <ms>]',
   '       revenant install [--dry-run]',
   '       revenant help | version',
   '',
@@ -64,6 +71,7 @@ export const USAGE = [
   '  revenant status --state /tmp/revenant-state.json',
   '  revenant report state/revenant-state.json --out report.html',
   '  revenant test-live https://example.test',
+  '  revenant tools https://example.test --tool nikto,whatweb,nuclei',
   '  revenant install --dry-run',
   '',
   'Subcommand aliases (equivalent to --engine <name>), plus management commands:',
@@ -77,6 +85,7 @@ export const USAGE = [
   '  status         One-shot management dashboard for a state file or active op',
   '  report         Render a self-contained HTML report from a state JSON file',
   '  test-live      Run the live test suite against an authorized target URL',
+  '  tools          Plan + approve + run Kali tool adapters (strict two-run evidence)',
   '',
   'Options:',
   '  --engine <name>       Engine: ai (default), deepseek, dummy, web, exploit, or scan',
@@ -599,6 +608,178 @@ function parseTestLiveArguments(argv) {
   return { url, insecure, help };
 }
 
+
+async function runToolsCommand(argv, io, env) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  let targetArg = null;
+  let toolNames = null;
+  let timeoutMs = null;
+  let statePath = path.join(path.dirname(DEFAULT_STATE_PATH), 'revenant-tools-state.json');
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      stdout.write(
+        'Usage: revenant tools <target> [--tool <name[,name]>] [--timeout <ms>] [--state <path>]\n\n' +
+          'Show a plan preview, wait for y/N approval, then run Kali tool adapters twice and\n' +
+          'record a finding only when raw tool output proves it on both runs.\n\n' +
+          `Adapters: ${KALI_TOOL_NAMES.join(', ')}\n`
+      );
+      return 0;
+    }
+    if (arg === '--tool' || arg.startsWith('--tool=')) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[++i];
+      if (!value) {
+        stderr.write('Error: --tool requires a comma-separated adapter name list.\n');
+        return 2;
+      }
+      toolNames = value.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
+      continue;
+    }
+    if (arg === '--timeout' || arg.startsWith('--timeout=')) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[++i];
+      timeoutMs = Number.parseInt(value, 10);
+      if (!Number.isFinite(timeoutMs) || timeoutMs < 500) {
+        stderr.write('Error: --timeout must be a number >= 500 ms.\n');
+        return 2;
+      }
+      continue;
+    }
+    if (arg === '--state' || arg.startsWith('--state=')) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[++i];
+      if (!value) {
+        stderr.write('Error: --state requires a path.\n');
+        return 2;
+      }
+      statePath = value;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      stderr.write(`Error: unknown option: ${arg}\nRun "revenant --help" for usage.\n`);
+      return 2;
+    }
+    if (targetArg !== null) {
+      stderr.write('Error: expected one target.\n');
+      return 2;
+    }
+    targetArg = arg;
+  }
+  if (!targetArg) {
+    stderr.write('Error: revenant tools needs a target URL or host.\nRun "revenant --help" for usage.\n');
+    return 2;
+  }
+  let target;
+  try {
+    target = validateTarget(targetArg);
+  } catch (error) {
+    stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
+  if (toolNames) {
+    const unknown = toolNames.filter((name) => !KALI_TOOL_NAMES.includes(name));
+    if (unknown.length > 0) {
+      stderr.write(`Error: unknown tool adapter(s): ${unknown.join(', ')}\nAdapters: ${KALI_TOOL_NAMES.join(', ')}\n`);
+      return 2;
+    }
+  }
+  const selected = toolNames || [...KALI_TOOL_NAMES];
+  const execOption = typeof io.execFileImpl === 'function' ? { execFileImpl: io.execFileImpl } : {};
+  const adapterRows = await listKaliAdapters({
+    ...execOption,
+    checkAvailability: true
+  });
+  const selectedRows = adapterRows.filter((row) => selected.includes(row.name));
+
+  stdout.write(`${BANNER}\n\n`);
+  stdout.write('Target\n------\n');
+  if (target.kind === 'host') {
+    stdout.write(`  Host   : ${target.host} (network)\n`);
+  } else {
+    stdout.write(`  URL    : ${target.url}\n`);
+  }
+  stdout.write(`\n${generatePlan(target)}\n\n`);
+  stdout.write('Tool adapters (raw output + second run verification required)\n');
+  stdout.write('-------------------------------------------------------------\n');
+  stdout.write(`${toolPlanLines(selectedRows).join('\n')}\n\n`);
+  stdout.write('No tool has been run yet. Approval is required before any adapter executes.\n\n');
+
+  const decision = await askForApproval({ stdin: io.stdin ?? process.stdin, stdout });
+  stdout.write('\n');
+  if (decision !== true) {
+    stdout.write(`${outcomeMessage(decision)}\n`);
+    return 1;
+  }
+  if (typeof io.env === 'undefined' && typeof io.envPath !== 'undefined') {
+    loadEnv({ env, envPath: io.envPath });
+  }
+
+  const results = [];
+  const findings = [];
+  for (const name of selected) {
+    const row = adapterRows.find((item) => item.name === name);
+    stdout.write(`… ${name}: ${row?.installed ? 'running (two bounded runs)' : 'missing; adapter skipped'}\n`);
+    const result = await runKaliAdapter(name, target, {
+      ...execOption,
+      ...(timeoutMs !== null ? { timeoutMs } : {}),
+      ...(io.toolOptions && typeof io.toolOptions === 'object' ? io.toolOptions : {})
+    });
+    results.push({
+      name,
+      available: result.available !== false,
+      skipped: result.skipped === true,
+      error: result.error || null,
+      reason: result.reason || null,
+      exitCode: result.exitCode ?? null,
+      findings: result.findings?.length ?? 0,
+      dropped: result.dropped ?? []
+    });
+    for (const finding of result.findings || []) findings.push(finding);
+    if (result.error) stdout.write(`  ! ${result.error}\n`);
+    if (result.reason) stdout.write(`  - ${result.reason}\n`);
+    if (result.findings?.length) {
+      stdout.write(`  + ${result.findings.length} verified finding(s) from raw tool output (2/2 runs)\n`);
+    }
+  }
+
+  stdout.write('\nFindings\n--------\n');
+  if (findings.length === 0) {
+    stdout.write('No tool finding was proven by two matching raw tool runs.\n');
+  } else {
+    for (const finding of findings) {
+      stdout.write(`  [${finding.severity}] ${finding.title}\n`);
+      stdout.write(`    tool     : ${finding.tool}\n`);
+      stdout.write(`    evidence : ${finding.evidence}\n`);
+      stdout.write(`    verified : ${finding.verified === true ? 'yes (raw tool output reproduced on second run)' : 'no'}\n`);
+    }
+  }
+  const verifiedCount = findings.filter((finding) => finding.verified === true).length;
+  stdout.write(`\nTotal tool findings: ${findings.length}; verified reproducible: ${verifiedCount}.\n`);
+  try {
+    await mkdir(path.dirname(statePath), { recursive: true });
+    await writeFile(
+      statePath,
+      `${JSON.stringify(
+        {
+          schema: 'revenant.tools.v1',
+          target,
+          createdAt: new Date().toISOString(),
+          adapters: results,
+          findings,
+          verified: verifiedCount,
+          total: findings.length
+        },
+        null,
+        2
+      )}\n`,
+      'utf8'
+    );
+    stdout.write(`Tool state saved to: ${statePath}\n`);
+  } catch (error) {
+    stderr.write(`Warning: could not write tool state: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  return 0;
+}
+
 async function runTestLive(argv, io) {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -990,6 +1171,10 @@ export async function run(argv, io = {}) {
 
   if (argv.length > 0 && argv[0] === 'test-live') {
     return runTestLive(argv.slice(1), { ...io, stdout, stderr, env });
+  }
+
+  if (argv.length > 0 && argv[0] === 'tools') {
+    return await runToolsCommand(argv.slice(1), { ...io, stdout, stderr, env }, env);
   }
 
   if (argv.length === 0) {

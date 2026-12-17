@@ -5,6 +5,7 @@ import {
   DEFAULT_DEEPSEEK_MODEL
 } from '../agents.js';
 import { rawRequest as defaultRawRequest } from './http.js';
+import { KALI_TOOL_NAMES, runKaliAdapter } from '../tools/kali-adapters.js';
 import { createDiscoveryAgent } from './scanner.js';
 import {
   portScan as defaultPortScan,
@@ -21,7 +22,7 @@ export const AI_MAX_REQUEST_BODY_BYTES = Infinity;
 export const AI_MAX_REDIRECTS = Infinity;
 
 export const AI_SYSTEM_PROMPT =
-  'You are an autonomous web application security assessment agent authorized to test the target. Use the provided tools to make real HTTP requests and find real vulnerabilities (injection, XSS, auth bypass/IDOR, exposed secrets/files, misconfiguration, security headers/cookies, open redirects, etc.). For host, IP, or CIDR network targets also use network_scan and dns_lookup to observe DNS records, open ports, and services. Report only findings supported by actual tool output; include exact evidence. Do not mark findings synthetic. Explore the target, test its parameters, forms, and endpoints with the tools, and call finish_scan when done.';
+  'You are an autonomous web application security assessment agent authorized to test the target. Use the provided tools to make real HTTP requests and find real vulnerabilities (injection, XSS, auth bypass/IDOR, exposed secrets/files, misconfiguration, security headers/cookies, open redirects, etc.). For host, IP, or CIDR network targets also use network_scan and dns_lookup to observe DNS records, open ports, and services. Report only findings supported by actual tool output; include exact evidence. Do not mark findings synthetic. Explore the target, test its parameters, forms, and endpoints with the tools, and call finish_scan when done. Use the kali_tool adapter (nikto, sqlmap, whatweb, wpscan, ffuf, gobuster, dirb, hydra, nuclei, subfinder, httpx, katana, dnsx, tlsx, amass, masscan, searchsploit, msfconsole) when it helps; tool findings are only returned/recorded when the raw tool output reproduces the proof on a second run.';
 
 const AI_TOOLS = [
   {
@@ -91,6 +92,36 @@ const AI_TOOLS = [
             description: 'Hostname to resolve. Defaults to the target host.'
           }
         }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kali_tool',
+      description:
+        'Run one installed Kali tool adapter (nikto, sqlmap, whatweb, wpscan, ffuf, gobuster, dirb, hydra, nuclei, subfinder, httpx, katana, dnsx, tlsx, amass, masscan, searchsploit, msfconsole) after plan approval. The adapter runs the tool twice with bounded execFile arguments and returns only findings whose proof matches the raw tool output on BOTH runs, with raw evidence attached.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tool: {
+            type: 'string',
+            enum: [...KALI_TOOL_NAMES],
+            description: 'Kali tool adapter name.'
+          },
+          target: {
+            type: 'string',
+            description: 'Optional URL or host to target. Defaults to the assessment target.'
+          },
+          username: { type: 'string', description: 'Optional username for hydra.' },
+          password: { type: 'string', description: 'Optional password for hydra.' },
+          userlist: { type: 'string', description: 'Optional userlist file for hydra.' },
+          passwordlist: { type: 'string', description: 'Optional passwordlist file for hydra.' },
+          service: { type: 'string', description: 'Optional hydra service string (default http-get).' },
+          query: { type: 'string', description: 'Optional query for searchsploit/msfconsole.' },
+          timeoutMs: { type: 'number', description: 'Optional bounded timeout in ms.' }
+        },
+        required: ['tool']
       }
     }
   },
@@ -640,6 +671,8 @@ export function createAiReportAgent({
     let finalizationCalled = false;
     let finishSummary = '';
     let finalFindings = [];
+    const kaliVerifiedFindings = [];
+    const kaliVerificationRecords = [];
     const aiTrace = [];
     const traceLimit = 200;
     const tokenTotals = { prompt: 0, completion: 0, total: 0 };
@@ -886,6 +919,86 @@ export function createAiReportAgent({
       };
     }
 
+    async function executeKaliTool(args) {
+      if (!args || typeof args !== 'object' || Array.isArray(args)) {
+        return { error: 'kali_tool arguments must be an object.' };
+      }
+      const tool = String(args.tool || '').trim().toLowerCase();
+      if (!KALI_TOOL_NAMES.includes(tool)) {
+        return {
+          error: `Unknown Kali tool adapter: ${tool || '(missing)'}. Available: ${KALI_TOOL_NAMES.join(', ')}`
+        };
+      }
+      let targetValue = { url: targetUrl };
+      if (typeof args.target === 'string' && args.target.trim() !== '') {
+        const raw = args.target.trim();
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+          try {
+            const parsed = new URL(raw);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+              return { error: 'kali_tool target must be http:// or https://.' };
+            }
+            targetValue = { url: parsed.href };
+          } catch {
+            return { error: `Invalid Kali tool target URL: ${raw}` };
+          }
+        } else {
+          targetValue = { host: raw.replace(/^\[|\]$/g, '') };
+        }
+      }
+      const options = {};
+      for (const key of ['username', 'password', 'userlist', 'passwordlist', 'service', 'query']) {
+        if (typeof args[key] === 'string' && args[key].trim() !== '') options[key] = args[key];
+      }
+      if (Number.isFinite(Number(args.timeoutMs)) && Number(args.timeoutMs) >= 500) {
+        options.timeoutMs = Math.min(Number(args.timeoutMs), 90000);
+      }
+      if (typeof execFileImpl === 'function') options.execFileImpl = execFileImpl;
+      let result;
+      try {
+        result = await runKaliAdapter(tool, targetValue, options);
+      } catch (error) {
+        return {
+          tool,
+          error: error instanceof Error ? error.message : String(error),
+          findings: []
+        };
+      }
+      for (const finding of result.findings || []) {
+        const already = kaliVerifiedFindings.some(
+          (item) => item.id === finding.id || item.title === finding.title
+        );
+        if (!already) kaliVerifiedFindings.push(finding);
+        if (finding.verification) {
+          kaliVerificationRecords.push({
+            id: `verify-${finding.id}`,
+            findingId: finding.id,
+            tool: tool,
+            ...finding.verification
+          });
+        }
+      }
+      return {
+        tool,
+        available: result.available !== false,
+        skipped: result.skipped === true,
+        reason: result.reason || null,
+        error: result.error || null,
+        runs: result.runs || 0,
+        findings: (result.findings || []).map((finding) => ({
+          id: finding.id,
+          title: finding.title,
+          severity: finding.severity,
+          description: finding.description,
+          evidence: finding.evidence,
+          verified: true,
+          verification: { attempts: 2, reproduced: true }
+        })),
+        dropped: (result.dropped || []).slice(0, 10),
+        output: truncateText(result.output || '', 4000)
+      };
+    }
+
     async function runToolBatch(toolCalls, iteration) {
       const slots = [];
       let skipped = false;
@@ -959,6 +1072,8 @@ export function createAiReportAgent({
               result = await executeNetworkScan(slot.args);
             } else if (slot.name === 'dns_lookup') {
               result = await executeDnsLookup(slot.args);
+            } else if (slot.name === 'kali_tool') {
+              result = await executeKaliTool(slot.args);
             } else {
               result = { error: `Unknown tool: ${slot.name || '(missing name)'}` };
             }
@@ -1230,10 +1345,19 @@ export function createAiReportAgent({
       }
     }
 
+    const mergedFindings = [...finalFindings];
+    for (const toolFinding of kaliVerifiedFindings) {
+      const index = mergedFindings.findIndex(
+        (item) => item.id === toolFinding.id || item.title === toolFinding.title
+      );
+      if (index === -1) mergedFindings.push(toolFinding);
+      else if (toolFinding.verified === true) mergedFindings[index] = toolFinding;
+    }
+
     return {
       summary,
-      findings: finalFindings,
-      verifications: [],
+      findings: mergedFindings,
+      verifications: kaliVerificationRecords,
       aiTrace,
       telemetry: {
         iterations,

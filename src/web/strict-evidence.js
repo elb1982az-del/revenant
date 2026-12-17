@@ -129,7 +129,7 @@ export function isValidRawExchange(exchange) {
   const response = exchange.response;
   if (!isPlainObject(request)) return false;
   if (typeof request.method !== 'string' || request.method.trim() === '') return false;
-  if (typeof request.url !== 'string' || !/^https?:\/\//i.test(request.url)) return false;
+  if (typeof request.url !== 'string' || !/^(?:https?|tool):\/\//i.test(request.url)) return false;
   if (!isPlainObject(response)) return false;
   if (!Number.isInteger(response.status) || response.status <= 0) return false;
   const headers = response.headers;
