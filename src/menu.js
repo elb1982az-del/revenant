@@ -189,7 +189,9 @@ function renderRoundedBox(title, contentLines, options = {}) {
   const borderCode = options.borderCode ?? UI.border;
   const titleCode = options.titleCode ?? UI.title;
   const minContentWidth = options.minContentWidth ?? 64;
-  const plainLines = contentLines.map((line) => String(line ?? ''));
+  const plainLines = contentLines
+    .flatMap((line) => String(line ?? '').split('\n'))
+    .map((line) => String(line ?? ''));
   const maxLineWidth = plainLines.reduce(
     (max, line) => Math.max(max, visibleLength(line)),
     0
@@ -724,6 +726,10 @@ function compactKeyValue(label, value, width, color, valueCode = UI.text) {
  */
 function formatFindingsDetail(findings, options = {}) {
   const color = options.color === true;
+  const width = normalizeWidth(options.width, 96);
+  const prefixCols = 13; // "  Evidence : "
+  const textCols = Math.max(20, width - 4 - prefixCols);
+  const titleCols = Math.max(20, width - 4 - 11);
   const list = Array.isArray(findings) ? findings : [];
   const observed = list.filter(
     (finding) =>
@@ -756,7 +762,18 @@ function formatFindingsDetail(findings, options = {}) {
           : paintText(UI.muted, 'not recorded', color);
     const badge = paintText(style, `[${sev.toUpperCase()}]`, color);
     const title = paintText(UI.bright, String(finding.title ?? finding.id ?? 'Finding'), color);
-    lines.push(`${badge} ${title}`);
+    const rawTitle = String(finding.title ?? finding.id ?? 'Finding');
+    const wrappedTitle = wrapText(rawTitle, titleCols);
+    if (wrappedTitle.length > 1) {
+      lines.push(
+        `${badge} ${paintText(UI.bright, wrappedTitle[0], color)}`
+      );
+      for (const extra of wrappedTitle.slice(1)) {
+        lines.push(`${' '.repeat(11)}${paintText(UI.bright, extra, color)}`);
+      }
+    } else {
+      lines.push(`${badge} ${title}`);
+    }
     const requestParts = [];
     if (finding.method) requestParts.push(String(finding.method));
     if (finding.url) requestParts.push(String(finding.url));
@@ -764,18 +781,26 @@ function formatFindingsDetail(findings, options = {}) {
       requestParts.push(`-> HTTP ${finding.status}`);
     }
     if (requestParts.length > 0) {
-      lines.push(`  URL      : ${paintText(UI.muted, requestParts.join(' '), color)}`);
+      const requestLines = wrapText(requestParts.join(' '), textCols);
+      lines.push(
+        `  URL      : ${paintText(UI.muted, requestLines[0], color)}`
+      );
+      for (const extra of requestLines.slice(1)) {
+        lines.push(
+          `${' '.repeat(prefixCols)}${paintText(UI.muted, extra, color)}`
+        );
+      }
     }
     lines.push(`  Verified : ${verified}`);
     if (typeof finding.description === 'string' && finding.description !== '') {
-      const wrapped = wrapText(finding.description, 94);
-      lines.push(`  Details  : ${wrapped.join('\n             ')}`);
+      const wrapped = wrapText(finding.description, textCols);
+      lines.push(`  Details  : ${wrapped.join(`\n${' '.repeat(prefixCols)}`)}`);
     }
     if (typeof finding.evidence === 'string' && finding.evidence !== '') {
-      const wrapped = wrapText(finding.evidence, 94);
+      const wrapped = wrapText(finding.evidence, textCols);
       const rendered = wrapped
         .map((line) => paintText(UI.text, line, color))
-        .join('\n             ');
+        .join(`\n${' '.repeat(prefixCols)}`);
       lines.push(`  Evidence : ${rendered}`);
     }
     lines.push('');
@@ -1182,7 +1207,7 @@ export function renderDashboard(stateOrOptions, options = {}) {
     styled.push(
       ...renderRoundedBox('OPERATION', opLines, {
         color: true,
-        minContentWidth: 72
+        minContentWidth: Math.max(30, Math.min(72, width - 4))
       })
     );
     styled.push('');
@@ -1229,24 +1254,9 @@ export function renderDashboard(stateOrOptions, options = {}) {
     styled.push(
       ...renderRoundedBox(
         'FINDINGS DETAIL (observed, with evidence)',
-        formatFindingsDetail(findings, { color: true }),
-        { color: true, minContentWidth: 96 }
+        formatFindingsDetail(findings, { color: true, width }),
+        { color: true, minContentWidth: Math.max(40, Math.min(96, width - 4)) }
       )
-    );
-    styled.push('');
-
-    const recentFindingsLines = findings.length
-      ? findings.slice(-5).map((finding) => {
-          const sev = String(finding?.severity ?? 'info').toLowerCase();
-          const style = SEVERITY_STYLES[sev] ?? UI.muted;
-          return `${paintText(style, `[${sev}]`, true)} ${String(finding?.title ?? 'finding')}`;
-        })
-      : [paint(UI.muted, '  - none')];
-    styled.push(
-      ...renderRoundedBox('RECENT FINDINGS', recentFindingsLines, {
-        color: true,
-        minContentWidth: 72
-      })
     );
     styled.push('');
 
@@ -1264,7 +1274,7 @@ export function renderDashboard(stateOrOptions, options = {}) {
     styled.push(
       ...renderRoundedBox('RECENT STEPS', recentStepLines, {
         color: true,
-        minContentWidth: 72
+        minContentWidth: Math.max(30, Math.min(72, width - 4))
       })
     );
     return styled.join('\n');
@@ -1309,7 +1319,7 @@ export function renderDashboard(stateOrOptions, options = {}) {
 
   lines.push(paint('1', 'Findings detail'));
   lines.push('---------------');
-  lines.push(...formatFindingsDetail(findings, { color: false }));
+  lines.push(...formatFindingsDetail(findings, { color: false, width }));
   lines.push('');
 
   lines.push(paint('1', 'Recent findings'));

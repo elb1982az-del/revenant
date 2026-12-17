@@ -14,15 +14,30 @@ Autonomous web application security CLI with real tool calling, adaptive scannin
 
 ## Screenshots & evidence
 
+### Management dashboard (desktop)
+
+![Revenant management dashboard](docs/images/dashboard-desktop.png)
+
+### Management dashboard (phone / narrow terminal)
+
+![Revenant dashboard mobile layout](docs/images/dashboard-mobile.png)
+
+### Live assessment evidence
+
 ![Live assessment output](docs/images/live-scan-output.png)
 
 Authorized AI assessment of a public intentionally vulnerable demo app (host and
 credentials redacted): 9 confirmed findings, 9/9 verified reproducible — including path
 traversal, broken access control, IDOR, reflected XSS, and sensitive data exposure.
-Full write-up: [docs/evidence-live.md](docs/evidence-live.md).
+Full write-up with evidence: [docs/evidence-live.md](docs/evidence-live.md).
 
 Reproducible local demo (bundled `examples/demo-server.mjs`): 8/8 steps, 9 confirmed
 findings, 9/9 verified — [docs/evidence.md](docs/evidence.md).
+
+The dashboard renders findings directly from the saved state JSON — severity badges,
+verified flag, URL/method/HTTP status, full description and full evidence — not a
+summary. It auto-adapts to terminal width (compact under 72 columns, wrapped URLs and
+evidence, no horizontal scrolling).
 
 ---
 
@@ -60,6 +75,10 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `revenant exploit <url>` | `[options]` | Deterministic probes with proof and verification |
 | `revenant scan <url>` | `[options]` | Adaptive crawl, checks, and verification |
 | `revenant dummy <url>` | `[options]` | Explicit offline stub with synthetic findings |
+| `revenant menu` | `[--width <n>]` | Interactive management console: Start New Operation, View Status, Stop Operation, Exit |
+| `revenant dashboard` | `[--once] [--width <n>]` | Alias for `menu`; `--once` prints the one-shot dashboard |
+| `revenant status` | `[--state <path>] [--width <n>]` | Print the one-shot management dashboard from saved state |
+| `revenant test-live <url>` | `[--insecure]` | Run the live HTTPS test suite against an authorized URL |
 | `revenant report <state.json>` | `[--out <file.html>]` | Render a standalone HTML report from saved state |
 | `revenant install` | `[--dry-run]` | Install a launcher symlink in `~/.local/bin` |
 | `revenant help` | | Alias for `--help` |
@@ -74,10 +93,25 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `--concurrency <n>` | `3` | Maximum parallel steps, integer `1..8` |
 | `--insecure` | off | Allow self-signed TLS for `ai`, `deepseek`, `web`, `exploit`, or `scan` |
 | `--out <file.html>` | `revenant-report.html` | Output path for `report`; flags may appear before or after the subcommand/state |
+| `--width <n>` | auto | Dashboard width override for `status`, `dashboard`, `menu` |
 | `--help` | | Show help and exit `0` |
 | `--version` | | Show version and exit `0` |
 
-Only `http://` and `https://` URLs without embedded credentials are accepted. Any `http://` or `https://` host is accepted by every engine; there is no built-in loopback or host allowlist.
+Targets may be `http://` or `https://` URLs without embedded credentials, or bare hostnames, IPv4/IPv6 addresses, optional `:port`, and CIDR ranges. Every engine accepts any target; there is no built-in loopback or host allowlist. Host targets run DNS + nmap recon on the routes step.
+
+### Management console
+
+```sh
+revenant menu          # Start New Operation / View Status / Stop Operation / Exit
+revenant status --state /tmp/revenant-state.json
+revenant status --state /tmp/revenant-state.json --width 40   # compact phone layout
+```
+
+The dashboard shows the operation summary, an **Operators** table (Recon, Scanner,
+Exploiter, Infiltrator, Exfiltrator, Ghost, Coordinator, Analyst — phase, status,
+progress), a **Findings by severity** table with distribution bars and verified count,
+the full observed findings with descriptions and evidence, and recent step states.
+Start New Operation always shows the plan preview and waits for `y` before anything runs.
 
 ## Engines
 
