@@ -1287,7 +1287,8 @@ test('chain follow-up is skipped when a verified Fact has no concrete lead and t
   const server = await startProofServer();
   try {
     let modelCalls = 0;
-    const fetchImpl = async () => {
+    let probeIntentSeen = null;
+    const fetchImpl = async (_url, options) => {
       modelCalls += 1;
       if (modelCalls === 1) {
         return fakeResponse(
@@ -1299,7 +1300,18 @@ test('chain follow-up is skipped when a verified Fact has no concrete lead and t
           ])
         );
       }
-      throw new Error('no follow-up model call expected without a concrete lead');
+      if (modelCalls === 2) {
+        probeIntentSeen = lastUserContext(JSON.parse(options.body)).currentIntent;
+        return fakeResponse(
+          toolCallMessage([
+            call('complete_intent', {
+              status: 'done',
+              summary: 'Known-route probes found nothing concrete.'
+            })
+          ])
+        );
+      }
+      throw new Error('no model call expected after fingerprint probes find nothing');
     };
     const agent = createAiEngine({
       apiKey: 'test-key-not-real',
@@ -1309,13 +1321,81 @@ test('chain follow-up is skipped when a verified Fact has no concrete lead and t
       env: {}
     });
     const result = await agent(webContext(server.url));
-    assert.equal(modelCalls, 1);
+    assert.equal(modelCalls, 2);
     assert.equal(result.findings.length, 1);
-    assert.equal(result.graph.intents.length, 1);
+    assert.equal(result.graph.intents.length, 2);
     assert.equal(result.graph.intents[0].closed, true);
-    assert.match(result.graph.intents[0].summary, /no concrete lead/i);
+    assert.ok(probeIntentSeen, 'fingerprint probe intent must be claimed before stopping');
+    assert.match(probeIntentSeen.title, /^Fingerprint probe:/);
+    assert.equal(result.graph.intents[1].createdBy, 'engine-chain-probe');
+    assert.equal(result.graph.intents[1].parentFactId, result.findings[0].id);
+    assert.match(result.graph.intents[1].direction, /robots\.txt/);
+    assert.match(result.graph.intents[1].direction, /openapi\.json/);
+    assert.match(result.graph.intents[1].direction, /\/graphql/);
+    assert.match(result.graph.intents[1].direction, /\/api\/Users/);
+    assert.equal(result.graph.intents[1].status, 'done');
     assert.equal(result.telemetry.stopReason, 'no_concrete_lead');
+    assert.match(result.graph.intents[0].summary, /chain continues|no concrete lead/i);
     assert.match(result.summary, /no concrete lead/i);
+  } finally {
+    await server.close();
+  }
+});
+
+test('fingerprint probe that finds a concrete lead continues the chain instead of stopping', async () => {
+  const server = await startProofServer();
+  try {
+    let modelCalls = 0;
+    let followUpSeen = null;
+    const fetchImpl = async (_url, options) => {
+      modelCalls += 1;
+      const context = lastUserContext(JSON.parse(options.body));
+      if (modelCalls === 1) {
+        return fakeResponse(
+          toolCallMessage([
+            call(
+              'verify_finding',
+              verifyArgs(server.url, '/plain-proof', 'PLAIN_ONLY_PROOF', 'Plain finding')
+            )
+          ])
+        );
+      }
+      if (modelCalls === 2) {
+        assert.match(context.currentIntent.title, /^Fingerprint probe:/);
+        return fakeResponse(
+          toolCallMessage([
+            call(
+              'verify_finding',
+              verifyArgs(server.url, '/chain-b', 'CHAIN_B_PROOF', 'Probe revealed leak')
+            )
+          ])
+        );
+      }
+      followUpSeen = context.currentIntent;
+      assert.match(context.currentIntent.title, /^Chain follow-up:/);
+      return fakeResponse(
+        toolCallMessage([
+          call('complete_intent', { status: 'done', summary: 'Lead follow-up done.' })
+        ])
+      );
+    };
+    const agent = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      listKaliAdaptersImpl: async () => [],
+      env: {}
+    });
+    const result = await agent(webContext(server.url));
+    assert.equal(modelCalls, 3);
+    assert.ok(followUpSeen);
+    assert.equal(result.findings.length, 2);
+    const intents = result.graph.intents;
+    assert.equal(intents.length, 3);
+    assert.equal(intents[1].createdBy, 'engine-chain-probe');
+    assert.equal(intents[2].createdBy, 'engine-chain');
+    assert.match(intents[2].direction, /\/admin\/chain-finish/);
+    assert.equal(result.telemetry.stopReason, 'goal_reached');
   } finally {
     await server.close();
   }

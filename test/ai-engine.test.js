@@ -292,8 +292,12 @@ test('AI report agent runs the shared graph worker with strict verification agai
       2
     );
 
-    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls.length, 2);
     assert.equal(result.telemetry.stopReason, 'no_concrete_lead');
+    const probeContext = JSON.parse(
+      fetchCalls[1].messages.find((message) => message.role === 'user').content
+    );
+    assert.match(probeContext.currentIntent.title, /^Fingerprint probe:/);
     assert.equal(fetchCalls[0].messages[0].role, 'system');
     assert.equal(fetchCalls[0].messages[0].content, AI_SYSTEM_PROMPT);
     const firstContext = JSON.parse(

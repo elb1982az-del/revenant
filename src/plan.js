@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 
-export const VERSION = '2.5.0';
+export const VERSION = '2.5.1';
 
 export const BANNER =
   'Revenant — Authorized Web Application Security Assessment Planner\n' +

@@ -55,6 +55,8 @@ export const AI_SYSTEM_PROMPT =
   'Never claim or label a finding as verified yourself; model-provided verification claims are ignored. ' +
   'Chain rule: immediately after a verified Fact is added, that Intent is closed and a follow-up Intent is created only when the finding gives a concrete lead (a real endpoint, path, or token); ' +
   'if the finding reveals no concrete lead the chain stops. Never retry the already-verified endpoint/payload (retries are blocked) and move to the revealed lead. ' +
+  'When a verified Fact is a fingerprint/technology finding with no direct endpoint/path/token lead, the engine creates a Fingerprint probe Intent: probe discovered/known routes, API endpoints, robots.txt, sitemap.xml, and OpenAPI/Swagger/GraphQL paths with http_request before concluding that no concrete lead remains. ' +
+  'Only stop when those probes find nothing concrete. ' +
   'Use exploration tools to investigate, propose new intents for promising directions, and complete your claimed intent ' +
   'when finished. Report only what was actually observed.';
 
@@ -373,6 +375,29 @@ const BEARER_TOKEN_PATTERN = /\bBearer\s+([A-Za-z0-9._~+/=-]{8,})/gi;
 const ABSOLUTE_URL_PATTERN = /\bhttps?:\/\/[^\s"'`<>()\\]+/gi;
 const PATH_LEAD_PATTERN =
   /(?<![A-Za-z0-9_:/<\\])\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*\/?)/g;
+const FINGERPRINT_PROBE_PATHS = Object.freeze([
+  '/robots.txt',
+  '/sitemap.xml',
+  '/.well-known/security.txt',
+  '/openapi.json',
+  '/openapi.yaml',
+  '/swagger.json',
+  '/swagger-ui.html',
+  '/api-docs',
+  '/v2/api-docs',
+  '/v3/api-docs',
+  '/graphql',
+  '/api/graphql',
+  '/graphiql',
+  '/api',
+  '/api/v1',
+  '/api/v2',
+  '/api/Users',
+  '/api/Products',
+  '/api/Challenges',
+  '/rest/admin/application-configuration',
+  '/rest/user/login'
+]);
 
 function isPlaceholderTokenValue(value) {
   const text = String(value ?? '').trim();
@@ -1309,6 +1334,7 @@ export function createAiReportAgent({
     const workerErrors = [];
     let stopInfo = null;
     let noConcreteLeadSeen = false;
+    const probedFactIds = new Set();
     const elapsedMs = () => Math.max(0, nowMs() - startedAtMs);
 
     function requestStop(reason, detail = '') {
@@ -1889,6 +1915,37 @@ export function createAiReportAgent({
       };
     }
 
+    function buildFingerprintProbePaths(factUrl) {
+      const paths = new Set(FINGERPRINT_PROBE_PATHS);
+      let factPath = '';
+      try {
+        factPath = new URL(factUrl).pathname.replace(/\/+$/g, '') || '/';
+      } catch {
+        factPath = '';
+      }
+      let targetBase;
+      try {
+        targetBase = new URL(`${targetOrigin}/`);
+      } catch {
+        targetBase = null;
+      }
+      for (const entry of discoveredSurface) {
+        for (const candidate of [entry?.url, entry?.formAction]) {
+          if (typeof candidate !== 'string' || candidate.trim() === '') continue;
+          try {
+            const resolved = new URL(candidate.trim(), `${targetOrigin}/`);
+            if (targetBase && resolved.origin !== targetBase.origin) continue;
+            const path = resolved.pathname.replace(/\/+$/g, '') || '/';
+            if (path === '/' || path === factPath) continue;
+            paths.add(`${resolved.pathname}${resolved.search}`);
+          } catch {
+            // ignore malformed surface entries
+          }
+        }
+      }
+      return [...paths].slice(0, 30);
+    }
+
     function createChainFollowUpIntents(closedIntent, facts, workerId) {
       const snap = graph.snapshot();
       const seen = new Set();
@@ -1900,7 +1957,38 @@ export function createAiReportAgent({
         const fact = snap.facts.find((item) => item.id === id) || factRef;
         if (!fact || !fact.id) continue;
         const leads = extractConcreteLeads(fact, { targetOrigin });
-        if (leads.length === 0) continue;
+        if (leads.length === 0) {
+          if (probedFactIds.has(fact.id)) continue;
+          probedFactIds.add(fact.id);
+          const factUrl =
+            typeof fact.url === 'string' && fact.url !== '' ? fact.url : targetUrl;
+          const method =
+            typeof fact.method === 'string' && fact.method !== ''
+              ? fact.method
+              : 'GET';
+          const factTitle =
+            typeof fact.title === 'string' && fact.title !== ''
+              ? truncateText(fact.title, 120)
+              : fact.id;
+          const probePaths = buildFingerprintProbePaths(factUrl);
+          const probeIntent = graph.addIntent({
+            title: `Fingerprint probe: ${truncateText(factTitle, 62)}`,
+            direction:
+              `Verified fingerprint Fact ${fact.id} ("${factTitle}") from ${method} ${factUrl} contained no direct endpoint/path/token lead. ` +
+              'Before declaring no concrete lead, probe this target with http_request for discovered/known routes, API endpoints, robots.txt, sitemap, OpenAPI/Swagger, and GraphQL paths: ' +
+              `${probePaths.join(', ')}. ` +
+              'Check each path, follow discovered links/redirects, verify any concrete finding with verify_finding, and only complete this intent when these probes find nothing concrete. ' +
+              `Do not retry ${method} ${factUrl} — that endpoint/payload is already verified and blocked.`,
+            target: factUrl,
+            priority: 8,
+            rationale: `Auto-created fingerprint probe after closing ${closedIntent.id} on verified Fact ${fact.id} with no concrete lead; known routes/paths must be probed before stopping.`,
+            createdBy: 'engine-chain-probe',
+            parentIntentId: closedIntent.id,
+            parentFactId: fact.id
+          });
+          if (probeIntent) created.push(probeIntent);
+          continue;
+        }
         const factUrl =
           typeof fact.url === 'string' && fact.url !== '' ? fact.url : targetUrl;
         const method =
@@ -2404,6 +2492,10 @@ export function createAiReportAgent({
                 : `Tool-call budget reached before finishing intent ${intent.id}.`;
               break;
             }
+          }
+
+          if (intent.createdBy === 'engine-chain-probe' && !intentClosedByFact) {
+            noConcreteLeadSeen = true;
           }
 
           if (!intentCompletedByTool && !intentClosedByFact) {
