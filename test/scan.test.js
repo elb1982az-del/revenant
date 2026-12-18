@@ -23,7 +23,7 @@ function ioWithInput(input, env = {}, fetchImpl) {
   const stdout = captureStream();
   const stderr = captureStream();
   return {
-    stdin: Readable.from(input === null ? [] : [input]),
+    stdin: Readable.from(input === null ? [] : [/^\s*(y|yes)\s*$/i.test(String(input)) ? `${String(input).replace(/\r?\n$/, '')}\ny\n` : input]),
     stdout: stdout.stream,
     stderr: stderr.stream,
     env,
@@ -436,7 +436,7 @@ test('scan engine produces no high/medium findings on a clean server', async () 
   }
 });
 
-test('CLI scan engine also runs the autonomous AI agent loop and merges findings when DEEPSEEK_API_KEY is present', async () => {
+test('CLI scan engine also runs the autonomous AI graph loop and merges findings when DEEPSEEK_API_KEY is present', async () => {
   const fixture = await startPlainHttpServer();
   const dir = await mkdtemp(path.join(tmpdir(), 'revenant-cli-scan-ai-'));
   const statePath = path.join(dir, 'state.json');
@@ -453,12 +453,8 @@ test('CLI scan engine also runs the autonomous AI agent loop and merges findings
       const body = JSON.parse(options.body);
       fetchBodies.push(body);
       assert.ok(Array.isArray(body.tools));
-      if (body.messages.some((message) => message.role === 'tool')) {
-        const toolMessage = [...body.messages]
-          .reverse()
-          .find((message) => message.role === 'tool');
-        const parsed = JSON.parse(toolMessage.content);
-        assert.equal(parsed.status, 200);
+      const toolMessages = body.messages.filter((message) => message.role === 'tool');
+      if (toolMessages.length === 0) {
         return fakeResponse({
           choices: [
             {
@@ -467,24 +463,11 @@ test('CLI scan engine also runs the autonomous AI agent loop and merges findings
                 content: null,
                 tool_calls: [
                   {
-                    id: 'call_finish',
+                    id: 'call_http',
                     type: 'function',
                     function: {
-                      name: 'finish_scan',
-                      arguments: JSON.stringify({
-                        summary: 'AI scan report summary.',
-                        findings: [
-                          {
-                            title: 'AI scan report finding',
-                            severity: 'high',
-                            description: 'AI scan description.',
-                            evidence: `HTTP ${parsed.status}; GET ${fixture.url}/`,
-                            url: `${fixture.url}/`,
-                            method: 'GET',
-                            status: parsed.status
-                          }
-                        ]
-                      })
+                      name: 'http_request',
+                      arguments: JSON.stringify({ url: `${fixture.url}/`, method: 'GET' })
                     }
                   }
                 ]
@@ -493,6 +476,8 @@ test('CLI scan engine also runs the autonomous AI agent loop and merges findings
           ]
         });
       }
+      const parsed = JSON.parse(toolMessages[toolMessages.length - 1].content);
+      assert.equal(parsed.status, 200);
       return fakeResponse({
         choices: [
           {
@@ -501,11 +486,14 @@ test('CLI scan engine also runs the autonomous AI agent loop and merges findings
               content: null,
               tool_calls: [
                 {
-                  id: 'call_http',
+                  id: 'call_complete',
                   type: 'function',
                   function: {
-                    name: 'http_request',
-                    arguments: JSON.stringify({ url: `${fixture.url}/`, method: 'GET' })
+                    name: 'complete_intent',
+                    arguments: JSON.stringify({
+                      status: 'done',
+                      summary: 'AI scan report summary.'
+                    })
                   }
                 }
               ]
@@ -535,15 +523,14 @@ test('CLI scan engine also runs the autonomous AI agent loop and merges findings
     assert.ok(routes.findings.length > 0);
     assert.ok(routes.findings.every((finding) => finding.synthetic === false));
     const report = state.steps.report;
+    assert.ok(state.graph && typeof state.graph === 'object');
+    assert.equal(state.graph.schema, 'revenant.fact-intent-graph.v1');
+    assert.ok(report.summary.includes('AI scan report summary.'));
     assert.ok(
       report.findings.some(
-        (finding) =>
-          finding.source === 'ai' &&
-          finding.title === 'AI scan report finding' &&
-          finding.synthetic === false
+        (finding) => finding.category === 'exploit' && finding.verified === true
       )
     );
-    assert.match(report.summary, /AI scan report summary\./);
   } finally {
     await fixture.close();
   }

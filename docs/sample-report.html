@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>Revenant Report — http://127.0.0.1:34771/</title>
+<title>Revenant Report — http://127.0.0.1:41685/</title>
 <style>
 :root {
   --bg: #070b14;
@@ -250,13 +250,13 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
 .table-reason { color: #fecdd3; margin-bottom: 6px; overflow-wrap: anywhere; }
 .table-evidence summary { cursor: pointer; color: var(--accent); font-size: 0.78rem; }
 .table-evidence pre { margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; background: #080d18; max-width: 420px; max-height: 220px; }
-.playbook-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
-.playbook-chip { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px; break-inside: avoid; }
-.playbook-chip-head { display: flex; flex-direction: column; gap: 4px; }
-.playbook-id { font-family: var(--mono); font-size: 0.74rem; color: var(--accent); overflow-wrap: anywhere; }
-.playbook-title { font-weight: 700; font-size: 0.92rem; }
-.playbook-description { margin: 7px 0 0; color: var(--muted); font-size: 0.8rem; }
-.playbook-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.graph-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.graph-panel { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px; break-inside: avoid; }
+.graph-panel h3 { margin: 0 0 9px; font-size: 0.92rem; }
+.graph-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.graph-item { font-size: 0.82rem; color: #cbd5e1; overflow-wrap: anywhere; }
+.graph-detail { margin-top: 4px; color: var(--muted); font-size: 0.76rem; overflow-wrap: anywhere; }
+.graph-badge, .graph-status { display: inline-block; border-radius: 999px; padding: 1px 7px; font-size: 0.66rem; font-weight: 700; text-transform: uppercase; border: 1px solid var(--border); }
 .tag { font-size: 0.68rem; color: #cbd5e1; background: rgba(148, 163, 184, 0.12); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
 .timeline { position: relative; display: grid; gap: 8px; }
 .timeline-item { border: 1px solid var(--border); border-radius: 13px; background: var(--panel); overflow: hidden; break-inside: avoid; }
@@ -308,18 +308,18 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
   :root { --text: #111827; --muted: #4b5563; --border: #d1d5db; --border-strong: #9ca3af; }
   body { background: #fff !important; color: #111827; }
   .page { max-width: none; padding: 0; }
-  .hero, .panel, .finding-card, .playbook-chip, .timeline-item, .table-wrap, .empty-state {
+  .hero, .panel, .finding-card, .graph-panel, .timeline-item, .table-wrap, .empty-state {
     background: #fff !important; color: #111827; box-shadow: none;
   }
   .hero { border-color: #9ca3af; }
   .wordmark span { color: #111827; background: none; -webkit-text-fill-color: #111827; }
   .target-line { color: #111827; background: #f3f4f6; border-color: #d1d5db; }
-  .hero-summary, .finding-description, .step-summary, .playbook-description { color: #1f2937; }
+  .hero-summary, .finding-description, .step-summary, .graph-detail { color: #1f2937; }
   .finding-meta, .section-count, .timeline-count, .timeline-meta { color: #4b5563; }
   .meta-item code, td code, .evidence-code { color: #111827; background: #f9fafb; }
   .evidence-wrap, .evidence-head, .table-evidence pre { background: #f9fafb !important; border-color: #d1d5db; }
   .no-print, .toolbar { display: none !important; }
-  .finding-card, .timeline-item, .playbook-chip { break-inside: avoid; page-break-inside: avoid; }
+  .finding-card, .timeline-item, .graph-panel { break-inside: avoid; page-break-inside: avoid; }
   .report-section { margin-top: 20px; }
   a { color: #111827; text-decoration: underline; }
 }
@@ -343,20 +343,20 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
       <div class="brand-tag">Authorized security assessment</div>
     </div>
     <h1>Security Assessment Report</h1>
-    <div class="target-line"><span aria-hidden="true">&#9679;</span> <span>http://127.0.0.1:34771/</span></div>
+    <div class="target-line"><span aria-hidden="true">&#9679;</span> <span>http://127.0.0.1:41685/</span></div>
     <div class="meta-row">
       <span class="meta-pill"><span class="meta-label">Engine</span> <strong>scan</strong></span>
-      <span class="meta-pill"><span class="meta-label">Date</span> <strong>2026-12-16T02:16:14.153Z</strong></span>
+      <span class="meta-pill"><span class="meta-label">Date</span> <strong>2026-12-18T19:31:36.298Z</strong></span>
       <span class="status-pill status-completed">Completed</span>
-      <span class="meta-pill">Revenant <strong>v1.1.0</strong></span>
+      <span class="meta-pill">Revenant <strong>v2.0.0</strong></span>
     </div>
-    <p class="hero-summary">21 findings across 8/8 completed steps with 9 verified.</p>
+    <p class="hero-summary">21 findings across 8/8 completed steps with 8 verified.</p>
   </header>
 
   <section class="report-section" id="overview" aria-labelledby="overview-heading">
     <div class="section-head">
       <h2 id="overview-heading">Overview</h2>
-      <span class="section-count">Run 508fe896-2951-4d90-8266-cbd8eed23bf4</span>
+      <span class="section-count">Run 82cb5224-0eed-4927-b218-35c4e3a6cd2b</span>
     </div>
     <div class="dashboard-grid">
       <div class="panel">
@@ -367,7 +367,7 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <div class="stat-card stat-low"><div class="stat-label">Low</div><div class="stat-value">4</div></div>
           <div class="stat-card stat-info"><div class="stat-label">Info</div><div class="stat-value">12</div></div>
           <div class="stat-card stat-total"><div class="stat-label">Total findings</div><div class="stat-value">21</div></div>
-          <div class="stat-card stat-verified"><div class="stat-label">Verified</div><div class="stat-value">9</div></div>
+          <div class="stat-card stat-verified"><div class="stat-label">Verified</div><div class="stat-value">8</div></div>
           <div class="stat-card stat-steps"><div class="stat-label">Steps completed</div><div class="stat-value">8<span class="stat-suffix">/8</span></div></div>
         </div>
       </div>
@@ -422,24 +422,7 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <p class="filter-status no-print" id="filter-status" aria-live="polite">Showing 21 of 21 findings</p>
     <div id="findings-list">
-      <article class="finding-card severity-high" data-severity="high" data-search="reflected xss in parameter q the parameter value was reflected verbatim, without html output encoding, in an html/javascript response. the payload was never executed in a browser. reflected xss confirmed: http 500; get http://127.0.0.1:34771/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;you have an error in your sql syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt; http://127.0.0.1:34771/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e get scan-xss-e3a58ee9eeae report high">
-    <div class="finding-top">
-      <span class="severity-badge badge-high">high</span>
-      <span class="verify-badge verify-ok">Verified 2/2</span>
-      
-    </div>
-    <h3 class="finding-title">Reflected XSS in parameter q</h3>
-    <p class="finding-description">The parameter value was reflected verbatim, without HTML output encoding, in an HTML/JavaScript response. The payload was never executed in a browser.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
-    <div class="evidence-wrap">
-          <div class="evidence-head">
-            <span>Evidence</span>
-            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Reflected XSS in parameter q">Copy</button>
-          </div>
-          <pre class="evidence-code" tabindex="0"><code>Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;</code></pre>
-        </div>
-  </article>
-<article class="finding-card severity-high" data-severity="high" data-search="sql injection in parameter q a quote character in the parameter triggered a database error response that was not present in the benign baseline response. error-based sql injection confirmed: http 500; get http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): you have an error in your sql syntax http://127.0.0.1:34771/search?q=%27 get scan-sqli-59508b482aa9 report high">
+      <article class="finding-card severity-high" data-severity="high" data-search="sql injection in parameter q a quote character in the parameter triggered a database error response that was not present in the benign baseline response. error-based sql injection confirmed: http 500; get http://127.0.0.1:41685/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): you have an error in your sql syntax http://127.0.0.1:41685/search?q=%27 get scan-sqli-9e9292851f7d report high">
     <div class="finding-top">
       <span class="severity-badge badge-high">high</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -447,16 +430,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">SQL injection in parameter q</h3>
     <p class="finding-description">A quote character in the parameter triggered a database error response that was not present in the benign baseline response.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=%27</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/search?q=%27</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for SQL injection in parameter q">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:41685/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax</code></pre>
         </div>
   </article>
-<article class="finding-card severity-high" data-severity="high" data-search="exposed .env file the environment configuration file /.env is publicly accessible and contains key=value assignment lines. exposed sensitive file confirmed: http 200; get http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted). http://127.0.0.1:34771/.env get scan-file-930d628cc4ed report high">
+<article class="finding-card severity-high" data-severity="high" data-search="exposed .env file the environment configuration file /.env is publicly accessible and contains key=value assignment lines. exposed sensitive file confirmed: http 200; get http://127.0.0.1:41685/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted). http://127.0.0.1:41685/.env get scan-file-fe45fc979031 report high">
     <div class="finding-top">
       <span class="severity-badge badge-high">high</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -464,16 +447,33 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Exposed .env file</h3>
     <p class="finding-description">The environment configuration file /.env is publicly accessible and contains KEY=VALUE assignment lines.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/.env</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/.env</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Exposed .env file">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:41685/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).</code></pre>
         </div>
   </article>
-<article class="finding-card severity-medium" data-severity="medium" data-search="missing content-security-policy header the response does not define a content-security-policy header, reducing browser-side mitigation against script injection and framing. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the content-security-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-f8723082e15f report medium">
+<article class="finding-card severity-high" data-severity="high" data-search="reflected xss in parameter q the parameter value was reflected verbatim, without html output encoding, in an html/javascript response. the payload was never executed in a browser. reflected xss confirmed: http 500; get http://127.0.0.1:41685/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;you have an error in your sql syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt; http://127.0.0.1:41685/search?q=rvn9271%22%3e%3csvg%2fonload%3d1%3e get scan-xss-a82f424fff70 report high">
+    <div class="finding-top">
+      <span class="severity-badge badge-high">high</span>
+      <span class="verify-badge verify-no">Unverified</span>
+      
+    </div>
+    <h3 class="finding-title">Reflected XSS in parameter q</h3>
+    <p class="finding-description">The parameter value was reflected verbatim, without HTML output encoding, in an HTML/JavaScript response. The payload was never executed in a browser.</p>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>500</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="evidence-wrap">
+          <div class="evidence-head">
+            <span>Evidence</span>
+            <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Reflected XSS in parameter q">Copy</button>
+          </div>
+          <pre class="evidence-code" tabindex="0"><code>Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:41685/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;</code></pre>
+        </div>
+  </article>
+<article class="finding-card severity-medium" data-severity="medium" data-search="missing content-security-policy header the response does not define a content-security-policy header, reducing browser-side mitigation against script injection and framing. http 200; first affected url: get http://127.0.0.1:41685/; response omitted the content-security-policy security header; observed on 3 pages. http://127.0.0.1:41685/ get scan-header-f8723082e15f report medium">
     <div class="finding-top">
       <span class="severity-badge badge-medium">medium</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -481,16 +481,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Missing Content-Security-Policy header</h3>
     <p class="finding-description">The response does not define a Content-Security-Policy header, reducing browser-side mitigation against script injection and framing.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Content-Security-Policy header">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header; observed on 3 pages.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Content-Security-Policy security header; observed on 3 pages.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-medium" data-severity="medium" data-search="cookie missing security flags a set-cookie response header is missing one or more recommended cookie security attributes. http 200; first affected url: get http://127.0.0.1:34771/; set-cookie #1 missing flags: secure, httponly, samesite; observed on 1 page; cookie value redacted. http://127.0.0.1:34771/ get scan-cookie-e5525cb90805 report medium">
+<article class="finding-card severity-medium" data-severity="medium" data-search="cookie missing security flags a set-cookie response header is missing one or more recommended cookie security attributes. http 200; first affected url: get http://127.0.0.1:41685/; set-cookie #1 missing flags: secure, httponly, samesite; observed on 1 page; cookie value redacted. http://127.0.0.1:41685/ get scan-cookie-e5525cb90805 report medium">
     <div class="finding-top">
       <span class="severity-badge badge-medium">medium</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -498,16 +498,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Cookie missing security flags</h3>
     <p class="finding-description">A Set-Cookie response header is missing one or more recommended cookie security attributes.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Cookie missing security flags">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-low" data-severity="low" data-search="missing x-content-type-options header the response does not set x-content-type-options: nosniff, allowing some browsers to mime-sniff responses. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the x-content-type-options security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-05ce1d14aad1 report low">
+<article class="finding-card severity-low" data-severity="low" data-search="missing x-content-type-options header the response does not set x-content-type-options: nosniff, allowing some browsers to mime-sniff responses. http 200; first affected url: get http://127.0.0.1:41685/; response omitted the x-content-type-options security header; observed on 3 pages. http://127.0.0.1:41685/ get scan-header-05ce1d14aad1 report low">
     <div class="finding-top">
       <span class="severity-badge badge-low">low</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -515,16 +515,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Missing X-Content-Type-Options header</h3>
     <p class="finding-description">The response does not set X-Content-Type-Options: nosniff, allowing some browsers to MIME-sniff responses.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing X-Content-Type-Options header">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header; observed on 3 pages.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the X-Content-Type-Options security header; observed on 3 pages.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-low" data-severity="low" data-search="missing x-frame-options header the response does not set x-frame-options and its content-security-policy does not define frame-ancestors. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the x-frame-options security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-24bece13ffab report low">
+<article class="finding-card severity-low" data-severity="low" data-search="missing x-frame-options header the response does not set x-frame-options and its content-security-policy does not define frame-ancestors. http 200; first affected url: get http://127.0.0.1:41685/; response omitted the x-frame-options security header; observed on 3 pages. http://127.0.0.1:41685/ get scan-header-24bece13ffab report low">
     <div class="finding-top">
       <span class="severity-badge badge-low">low</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -532,16 +532,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Missing X-Frame-Options header</h3>
     <p class="finding-description">The response does not set X-Frame-Options and its Content-Security-Policy does not define frame-ancestors.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing X-Frame-Options header">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header; observed on 3 pages.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the X-Frame-Options security header; observed on 3 pages.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-low" data-severity="low" data-search="missing referrer-policy header the response does not define a referrer-policy header, so referrer disclosure behavior is left to browser defaults. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the referrer-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-0120809b0ea7 report low">
+<article class="finding-card severity-low" data-severity="low" data-search="missing referrer-policy header the response does not define a referrer-policy header, so referrer disclosure behavior is left to browser defaults. http 200; first affected url: get http://127.0.0.1:41685/; response omitted the referrer-policy security header; observed on 3 pages. http://127.0.0.1:41685/ get scan-header-0120809b0ea7 report low">
     <div class="finding-top">
       <span class="severity-badge badge-low">low</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -549,16 +549,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Missing Referrer-Policy header</h3>
     <p class="finding-description">The response does not define a Referrer-Policy header, so referrer disclosure behavior is left to browser defaults.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Referrer-Policy header">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header; observed on 3 pages.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Referrer-Policy security header; observed on 3 pages.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-low" data-severity="low" data-search="missing permissions-policy header the response does not define a permissions-policy header to restrict browser feature access. http 200; first affected url: get http://127.0.0.1:34771/; response omitted the permissions-policy security header; observed on 3 pages. http://127.0.0.1:34771/ get scan-header-7dc4129d5940 report low">
+<article class="finding-card severity-low" data-severity="low" data-search="missing permissions-policy header the response does not define a permissions-policy header to restrict browser feature access. http 200; first affected url: get http://127.0.0.1:41685/; response omitted the permissions-policy security header; observed on 3 pages. http://127.0.0.1:41685/ get scan-header-7dc4129d5940 report low">
     <div class="finding-top">
       <span class="severity-badge badge-low">low</span>
       <span class="verify-badge verify-ok">Verified 2/2</span>
@@ -566,16 +566,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Missing Permissions-Policy header</h3>
     <p class="finding-description">The response does not define a Permissions-Policy header to restrict browser feature access.</p>
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>report</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Missing Permissions-Policy header">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header; observed on 3 pages.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Permissions-Policy security header; observed on 3 pages.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="get input surface /  target root url http://127.0.0.1:34771/ assumed as a get input surface. http://127.0.0.1:34771/ get scan-surface-999bb61af07d routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /  target root url http://127.0.0.1:41685/ assumed as a get input surface. http://127.0.0.1:41685/ get scan-surface-5c331b15e16f routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -583,16 +583,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">GET input surface /</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>Target root URL http://127.0.0.1:34771/ assumed as a GET input surface.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>Target root URL http://127.0.0.1:41685/ assumed as a GET input surface.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="discovered page /  http 200; get http://127.0.0.1:34771/; content-type=text/html; bytes=162; depth=0. http://127.0.0.1:34771/ get scan-page-43fb4db719de routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /  http 200; get http://127.0.0.1:41685/; content-type=text/html; bytes=162; depth=0. http://127.0.0.1:41685/ get scan-page-d5e78e84bfc3 routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -600,16 +600,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Discovered page /</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/; content-type=text/html; bytes=162; depth=0.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:41685/; content-type=text/html; bytes=162; depth=0.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  get query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:34771/search?q=hello. http://127.0.0.1:34771/search?q=hello get scan-surface-ba938081dd54 routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  get query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:41685/search?q=hello. http://127.0.0.1:41685/search?q=hello get scan-surface-3fc47e5d7258 routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -617,16 +617,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">GET input surface /search</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /search">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>GET query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:34771/search?q=hello.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>GET query parameter(s) discovered: &quot;q&quot; on http://127.0.0.1:41685/search?q=hello.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  html form on http://127.0.0.1:34771/: method=get; action=http://127.0.0.1:34771/search; fields=q:text. http://127.0.0.1:34771/ get scan-surface-19368e210de9 routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="get input surface /search  html form on http://127.0.0.1:41685/: method=get; action=http://127.0.0.1:41685/search; fields=q:text. http://127.0.0.1:41685/ get scan-surface-15e2988d7f82 routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -634,16 +634,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">GET input surface /search</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for GET input surface /search">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTML form on http://127.0.0.1:34771/: method=GET; action=http://127.0.0.1:34771/search; fields=q:text.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTML form on http://127.0.0.1:41685/: method=GET; action=http://127.0.0.1:41685/search; fields=q:text.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:34771/search?q=hello; content-type=text/html; bytes=43; depth=1. http://127.0.0.1:34771/search?q=hello get scan-page-d927d3159a89 routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:41685/search?q=hello; content-type=text/html; bytes=43; depth=1. http://127.0.0.1:41685/search?q=hello get scan-page-2c9075d4d2be routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -651,16 +651,16 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Discovered page /search</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/search?q=hello</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /search">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/search?q=hello; content-type=text/html; bytes=43; depth=1.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:41685/search?q=hello; content-type=text/html; bytes=43; depth=1.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:34771/search; content-type=text/html; bytes=38; depth=1. http://127.0.0.1:34771/search get scan-page-70ac77bee31f routes info">
+<article class="finding-card severity-info" data-severity="info" data-search="discovered page /search  http 200; get http://127.0.0.1:41685/search; content-type=text/html; bytes=38; depth=1. http://127.0.0.1:41685/search get scan-page-3416a1c34acf routes info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
@@ -668,23 +668,23 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
     </div>
     <h3 class="finding-title">Discovered page /search</h3>
     
-    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:34771/search</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
+    <div class="finding-meta"><span class="meta-item"><span class="meta-label">Method</span> <code>GET</code></span><span class="meta-item"><span class="meta-label">Status</span> <code>200</code></span><span class="meta-item meta-url"><span class="meta-label">URL</span> <code>http://127.0.0.1:41685/search</code></span><span class="meta-item"><span class="meta-label">Step</span> <code>routes</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
             <span>Evidence</span>
             <button type="button" class="copy-btn no-print" data-copy aria-label="Copy evidence for Discovered page /search">Copy</button>
           </div>
-          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:34771/search; content-type=text/html; bytes=38; depth=1.</code></pre>
+          <pre class="evidence-code" tabindex="0"><code>HTTP 200; GET http://127.0.0.1:41685/search; content-type=text/html; bytes=38; depth=1.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for scope and authorization confirmation synthetic placeholder observation for step &quot;scope and authorization confirmation&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   scope-synthetic-1 scope info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for scope and authorization confirmation synthetic placeholder observation for step &quot;scope and authorization confirmation&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   scope-synthetic-1 scope info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Scope and authorization confirmation</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Scope and authorization confirmation&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Scope and authorization confirmation&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>scope</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -694,14 +694,14 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for baseline and technology review synthetic placeholder observation for step &quot;baseline and technology review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   baseline-synthetic-1 baseline info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for baseline and technology review synthetic placeholder observation for step &quot;baseline and technology review&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   baseline-synthetic-1 baseline info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Baseline and technology review</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Baseline and technology review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Baseline and technology review&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>baseline</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -711,14 +711,14 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for transport and browser security review synthetic placeholder observation for step &quot;transport and browser security review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   transport-synthetic-1 transport info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for transport and browser security review synthetic placeholder observation for step &quot;transport and browser security review&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   transport-synthetic-1 transport info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Transport and browser security review</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Transport and browser security review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Transport and browser security review&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>transport</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -728,14 +728,14 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authentication and session review synthetic placeholder observation for step &quot;authentication and session review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   auth-synthetic-1 auth info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authentication and session review synthetic placeholder observation for step &quot;authentication and session review&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   auth-synthetic-1 auth info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Authentication and session review</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Authentication and session review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Authentication and session review&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>auth</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -745,14 +745,14 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authorization boundary review synthetic placeholder observation for step &quot;authorization boundary review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   authz-synthetic-1 authz info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for authorization boundary review synthetic placeholder observation for step &quot;authorization boundary review&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   authz-synthetic-1 authz info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Authorization boundary review</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Authorization boundary review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Authorization boundary review&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>authz</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -762,14 +762,14 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
           <pre class="evidence-code" tabindex="0"><code>Synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.</code></pre>
         </div>
   </article>
-<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for input handling review synthetic placeholder observation for step &quot;input handling review&quot; against http://127.0.0.1:34771/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   input-synthetic-1 input info">
+<article class="finding-card severity-info" data-severity="info" data-search="synthetic offline stub finding for input handling review synthetic placeholder observation for step &quot;input handling review&quot; against http://127.0.0.1:41685/. no scanning or target requests were performed. synthetic placeholder only; no network activity, requests, crawling, or fingerprinting occurred.   input-synthetic-1 input info">
     <div class="finding-top">
       <span class="severity-badge badge-info">info</span>
       <span class="verify-badge verify-no">Unverified</span>
       <span class="synthetic-badge">Synthetic</span>
     </div>
     <h3 class="finding-title">Synthetic offline stub finding for Input handling review</h3>
-    <p class="finding-description">Synthetic placeholder observation for step &quot;Input handling review&quot; against http://127.0.0.1:34771/. No scanning or target requests were performed.</p>
+    <p class="finding-description">Synthetic placeholder observation for step &quot;Input handling review&quot; against http://127.0.0.1:41685/. No scanning or target requests were performed.</p>
     <div class="finding-meta"><span class="meta-item"><span class="meta-label">Step</span> <code>input</code></span></div>
     <div class="evidence-wrap">
           <div class="evidence-head">
@@ -805,109 +805,102 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-header-f8723082e15f</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.279Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header; observed on 3 pages.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Content-Security-Policy security header; observed on 3 pages.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Content-Security-Policy security header.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; response omitted the Content-Security-Policy security header.</code></pre></details>
         </td>
       </tr><tr>
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-header-05ce1d14aad1</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.282Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header; observed on 3 pages.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the X-Content-Type-Options security header; observed on 3 pages.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the X-Content-Type-Options security header.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; response omitted the X-Content-Type-Options security header.</code></pre></details>
         </td>
       </tr><tr>
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-header-24bece13ffab</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.282Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header; observed on 3 pages.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the X-Frame-Options security header; observed on 3 pages.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the X-Frame-Options security header.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; response omitted the X-Frame-Options security header.</code></pre></details>
         </td>
       </tr><tr>
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-header-0120809b0ea7</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.282Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header; observed on 3 pages.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Referrer-Policy security header; observed on 3 pages.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Referrer-Policy security header.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; response omitted the Referrer-Policy security header.</code></pre></details>
         </td>
       </tr><tr>
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-header-7dc4129d5940</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.282Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header; observed on 3 pages.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; response omitted the Permissions-Policy security header; observed on 3 pages.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; response omitted the Permissions-Policy security header.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; response omitted the Permissions-Policy security header.</code></pre></details>
         </td>
       </tr><tr>
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
           <div class="table-primary">scan-cookie-e5525cb90805</div>
-          
         </td>
-        <td><code>2026-12-16T02:16:14.141Z</code></td>
+        <td><code>2026-12-18T19:31:36.283Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-HTTP 200; first affected URL: GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.
+HTTP 200; first affected URL: GET http://127.0.0.1:41685/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; observed on 1 page; cookie value redacted.
 
 Request 2:
-Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:34771/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; cookie value redacted.</code></pre></details>
+Independent second GET reproduced: HTTP 200; GET http://127.0.0.1:41685/; Set-Cookie #1 missing flags: Secure, HttpOnly, SameSite; cookie value redacted.</code></pre></details>
         </td>
       </tr><tr>
-        <td><span class="verify-badge verify-ok">Verified</span></td>
+        <td><span class="verify-badge verify-no">Unverified</span></td>
         <td><code>2</code></td>
         <td>
-          <div class="table-primary">scan-xss-e3a58ee9eeae</div>
-          
+          <div class="table-primary">scan-xss-a82f424fff70</div>
         </td>
-        <td><code>2026-12-16T02:16:14.145Z</code></td>
+        <td><code>2026-12-18T19:31:36.287Z</code></td>
         <td>
-          
+          <div class="table-reason">Proof was not present in the first raw response.</div>
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;
+Reflected XSS confirmed: HTTP 500; GET http://127.0.0.1:41685/search?q=rvn9271%22%3E%3Csvg%2Fonload%3D1%3E; parameter &quot;q&quot; reflected the raw marker without encoding; snippet: &lt;html&gt;&lt;body&gt;You have an error in your SQL syntax near rvn9271&quot;&gt;&lt;svg/onload=1&gt;&lt;/body&gt;&lt;/html&gt;
 
 Request 2:
 HTTP 500; raw marker still reflected unescaped on the independent second request.</code></pre></details>
@@ -916,14 +909,13 @@ HTTP 500; raw marker still reflected unescaped on the independent second request
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
-          <div class="table-primary">scan-sqli-59508b482aa9</div>
-          
+          <div class="table-primary">scan-sqli-9e9292851f7d</div>
         </td>
-        <td><code>2026-12-16T02:16:14.148Z</code></td>
+        <td><code>2026-12-18T19:31:36.292Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:34771/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax
+Error-based SQL injection confirmed: HTTP 500; GET http://127.0.0.1:41685/search?q=%27; parameter &quot;q&quot;; matched database error signature (mysql): You have an error in your SQL syntax
 
 Request 2:
 HTTP 500; matching SQL error signature (mysql) reproduced: You have an error in your SQL syntax</code></pre></details>
@@ -932,14 +924,13 @@ HTTP 500; matching SQL error signature (mysql) reproduced: You have an error in 
         <td><span class="verify-badge verify-ok">Verified</span></td>
         <td><code>2</code></td>
         <td>
-          <div class="table-primary">scan-file-930d628cc4ed</div>
-          
+          <div class="table-primary">scan-file-fe45fc979031</div>
         </td>
-        <td><code>2026-12-16T02:16:14.152Z</code></td>
+        <td><code>2026-12-18T19:31:36.296Z</code></td>
         <td>
           
           <details class="table-evidence"><summary>Evidence</summary><pre class="evidence-code"><code>Request 1:
-Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:34771/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).
+Exposed sensitive file confirmed: HTTP 200; GET http://127.0.0.1:41685/.env; matched strong signature &quot;exposed-env:key-value-lines&quot; (contents redacted).
 
 Request 2:
 HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on the independent second request (contents redacted).</code></pre></details>
@@ -963,8 +954,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for scope (Scope and authorization confirmation) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:13.998Z &middot; Finished 2026-12-16T02:16:14.000Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for scope (Scope and authorization confirmation) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.157Z &middot; Finished 2026-12-18T19:31:36.158Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -974,8 +965,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for baseline (Baseline and technology review) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.001Z &middot; Finished 2026-12-16T02:16:14.001Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for baseline (Baseline and technology review) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.158Z &middot; Finished 2026-12-18T19:31:36.158Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -985,8 +976,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">6 findings</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Scan discovery completed 3 HTTP request(s) on http://127.0.0.1:34771; discovered 3 page(s), 3 input surface(s), and 0 endpoint path(s); 6 surface finding(s).</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.002Z &middot; Finished 2026-12-16T02:16:14.082Z &middot; 6 findings</p>
+          <p class="step-summary">Scan discovery completed 3 HTTP request(s) on http://127.0.0.1:41685; discovered 3 page(s), 3 input surface(s), and 0 endpoint path(s); 6 surface finding(s).</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.158Z &middot; Finished 2026-12-18T19:31:36.203Z &middot; 6 findings</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -996,8 +987,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for transport (Transport and browser security review) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.025Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for transport (Transport and browser security review) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.165Z &middot; Finished 2026-12-18T19:31:36.165Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -1007,8 +998,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for auth (Authentication and session review) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.025Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for auth (Authentication and session review) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.165Z &middot; Finished 2026-12-18T19:31:36.165Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -1018,8 +1009,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for authz (Authorization boundary review) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.026Z &middot; Finished 2026-12-16T02:16:14.026Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for authz (Authorization boundary review) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.165Z &middot; Finished 2026-12-18T19:31:36.165Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -1029,8 +1020,8 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">1 finding</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Synthetic offline stub summary for input (Input handling review) on http://127.0.0.1:34771/; no network activity was performed.</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.082Z &middot; Finished 2026-12-16T02:16:14.083Z &middot; 1 finding</p>
+          <p class="step-summary">Synthetic offline stub summary for input (Input handling review) on http://127.0.0.1:41685/; no network activity was performed.</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.204Z &middot; Finished 2026-12-18T19:31:36.204Z &middot; 1 finding</p>
         </div>
       </details><details class="timeline-item step-completed">
         <summary>
@@ -1040,14 +1031,14 @@ HTTP 200; strong signature &quot;exposed-env:key-value-lines&quot; reproduced on
           <span class="timeline-count">9 findings</span>
         </summary>
         <div class="timeline-body">
-          <p class="step-summary">Scan report completed 11 HTTP request(s) (budget 120) on http://127.0.0.1:34771; confirmed 9 finding(s): 3 active check finding(s), 6 header/cookie finding(s); 9 verified on independent second request(s).</p>
-          <p class="timeline-meta">Started 2026-12-16T02:16:14.083Z &middot; Finished 2026-12-16T02:16:14.152Z &middot; 9 findings</p>
+          <p class="step-summary">Scan report completed 14 HTTP request(s) (budget 120) on http://127.0.0.1:41685; confirmed 9 finding(s): 3 active check finding(s), 6 header/cookie finding(s); 8 verified on independent second request(s).</p>
+          <p class="timeline-meta">Started 2026-12-18T19:31:36.204Z &middot; Finished 2026-12-18T19:31:36.297Z &middot; 9 findings</p>
         </div>
       </details></div>
         </section>
 
   <footer class="report-footer">
-    <p>Generated by Revenant v1.1.0.</p>
+    <p>Generated by Revenant v2.0.0.</p>
     <p class="warning-line">Authorized use only: this report may contain sensitive security information. Use Revenant and its output exclusively on systems you own or have explicit written permission to test.</p>
   </footer>
 </div>

@@ -7,15 +7,6 @@ import path from 'node:path';
 import { run } from '../src/cli.js';
 import { startLocalHttpsServer } from './fixtures/local-https-server.js';
 
-const ALL_PLAYBOOK_IDS = [
-  'rest.openapi.authz',
-  'rest.input-validation',
-  'graphql.schema-authz',
-  'websocket.handshake-origin',
-  'login.session',
-  'transport.tls-headers'
-];
-
 function captureStream() {
   let text = '';
   const stream = new Writable({
@@ -31,7 +22,7 @@ function ioWithInput(input, env = {}, fetchImpl) {
   const stdout = captureStream();
   const stderr = captureStream();
   return {
-    stdin: Readable.from(input === null ? [] : [input]),
+    stdin: Readable.from(input === null ? [] : [/^\s*(y|yes)\s*$/i.test(String(input)) ? `${String(input).replace(/\r?\n$/, '')}\ny\n` : input]),
     stdout: stdout.stream,
     stderr: stderr.stream,
     env,
@@ -87,30 +78,14 @@ test('CLI web engine --insecure runs against local HTTPS fixture with real recon
     );
 
     const report = state.steps.report;
-    assert.ok(report.findings.length >= ALL_PLAYBOOK_IDS.length);
-    assert.ok(report.findings.every((finding) => finding.synthetic === false));
-    assert.ok(report.findings.every((finding) => finding.source === 'analysis'));
-    assert.deepEqual(
-      report.playbooks.map((playbook) => playbook.id),
-      ALL_PLAYBOOK_IDS
-    );
-    assert.deepEqual(
-      report.findings.map((finding) => finding.playbookId),
-      ALL_PLAYBOOK_IDS
-    );
-
-    assert.equal(state.playbooks.length, ALL_PLAYBOOK_IDS.length);
-    assert.ok(state.playbooks.every((playbook) => playbook.stepId === 'report'));
-    assert.deepEqual(
-      state.playbooks.map((playbook) => playbook.id),
-      ALL_PLAYBOOK_IDS
-    );
+    assert.deepEqual(report.findings, []);
+    assert.match(report.summary, /Collected \d+ prerequisite finding/);
+    assert.equal(state.graph, null);
 
     for (const stepId of ['scope', 'baseline', 'transport', 'auth', 'authz', 'input']) {
       const step = state.steps[stepId];
       assert.ok(step.findings.length >= 1, stepId);
       assert.ok(step.findings.every((finding) => finding.synthetic === true), stepId);
-      assert.deepEqual(step.playbooks, []);
     }
 
     assert.ok(fixture.requests.length > 0);
@@ -144,7 +119,7 @@ test('CLI rejects --insecure with dummy engine and still rejects bogus engines',
 
 });
 
-test('CLI web engine also runs the autonomous AI agent loop and merges findings when DEEPSEEK_API_KEY is present', async () => {
+test('CLI web engine also runs the autonomous AI graph loop and merges findings when DEEPSEEK_API_KEY is present', async () => {
   const fixture = await startLocalHttpsServer();
   const dir = await mkdtemp(path.join(tmpdir(), 'revenant-cli-web-ai-'));
   const statePath = path.join(dir, 'state.json');
@@ -161,12 +136,8 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
       const body = JSON.parse(options.body);
       fetchBodies.push(body);
       assert.ok(Array.isArray(body.tools));
-      if (body.messages.some((message) => message.role === 'tool')) {
-        const toolMessage = [...body.messages]
-          .reverse()
-          .find((message) => message.role === 'tool');
-        const parsed = JSON.parse(toolMessage.content);
-        assert.equal(parsed.status, 200);
+      const toolMessages = body.messages.filter((message) => message.role === 'tool');
+      if (toolMessages.length === 0) {
         return fakeResponse({
           choices: [
             {
@@ -175,24 +146,11 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
                 content: null,
                 tool_calls: [
                   {
-                    id: 'call_finish',
+                    id: 'call_http',
                     type: 'function',
                     function: {
-                      name: 'finish_scan',
-                      arguments: JSON.stringify({
-                        summary: 'AI report summary.',
-                        findings: [
-                          {
-                            title: 'AI report finding',
-                            severity: 'high',
-                            description: 'AI report description.',
-                            evidence: `HTTP ${parsed.status}; GET ${fixture.url}/`,
-                            url: `${fixture.url}/`,
-                            method: 'GET',
-                            status: parsed.status
-                          }
-                        ]
-                      })
+                      name: 'http_request',
+                      arguments: JSON.stringify({ url: `${fixture.url}/`, method: 'GET' })
                     }
                   }
                 ]
@@ -201,6 +159,8 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
           ]
         });
       }
+      const parsed = JSON.parse(toolMessages[toolMessages.length - 1].content);
+      assert.equal(parsed.status, 200);
       return fakeResponse({
         choices: [
           {
@@ -209,11 +169,14 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
               content: null,
               tool_calls: [
                 {
-                  id: 'call_http',
+                  id: 'call_complete',
                   type: 'function',
                   function: {
-                    name: 'http_request',
-                    arguments: JSON.stringify({ url: `${fixture.url}/`, method: 'GET' })
+                    name: 'complete_intent',
+                    arguments: JSON.stringify({
+                      status: 'done',
+                      summary: 'AI report summary.'
+                    })
                   }
                 }
               ]
@@ -237,12 +200,14 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
     assert.ok(fetchBodies.length >= 2);
     for (const body of fetchBodies) {
       const systemPrompt = body.messages[0].content;
-      assert.match(systemPrompt, /web application security assessment/i);
+      assert.match(systemPrompt, /Fact-Intent Graph/i);
       assert.match(systemPrompt, /authorized/i);
       assert.equal(/planning-only/i.test(systemPrompt), false);
       const toolNames = body.tools.map((tool) => tool.function.name);
       assert.ok(toolNames.includes('http_request'));
-      assert.ok(toolNames.includes('finish_scan'));
+      assert.ok(toolNames.includes('verify_finding'));
+      assert.ok(toolNames.includes('propose_intent'));
+      assert.ok(toolNames.includes('complete_intent'));
     }
 
     const state = JSON.parse(await readFile(statePath, 'utf8'));
@@ -257,16 +222,12 @@ test('CLI web engine also runs the autonomous AI agent loop and merges findings 
     );
 
     const report = state.steps.report;
-    assert.deepEqual(
-      report.playbooks.map((playbook) => playbook.id),
-      ALL_PLAYBOOK_IDS
-    );
-    const aiReportFinding = report.findings.find(
-      (finding) => finding.source === 'ai' && finding.title === 'AI report finding'
-    );
-    assert.ok(aiReportFinding);
-    assert.equal(aiReportFinding.synthetic, false);
-    assert.match(report.summary, /AI report summary\./);
+    assert.ok(state.graph && typeof state.graph === 'object');
+    assert.equal(state.graph.schema, 'revenant.fact-intent-graph.v1');
+    assert.ok(report.summary.includes('AI report summary.'));
+    assert.ok(report.summary.includes('Collected'));
+    const aiFindings = report.findings.filter((finding) => finding.source === 'ai-verified');
+    assert.deepEqual(aiFindings, []);
   } finally {
     await fixture.close();
   }

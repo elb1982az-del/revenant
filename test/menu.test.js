@@ -304,7 +304,7 @@ test('start operation on approval spawns background CLI with piped y and records
   assert.equal(call.args[call.args.length - 1], '192.0.2.10');
   assert.equal(call.args.includes('--insecure'), false);
   assert.deepEqual(call.options.stdio, ['pipe', 'pipe', 'pipe']);
-  assert.deepEqual(child.writes, ['y\n']);
+  assert.deepEqual(child.writes, ['y\ny\n']);
   assert.equal(child.stdinEnded, true);
   assert.match(io.out(), /Target: 192\.0\.2\.10 \(network\)/);
   assert.match(io.out(), /Operation started:/);

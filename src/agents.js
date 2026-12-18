@@ -5,11 +5,11 @@ export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 
 export const FREE_AI_HOOK_SYSTEM_PROMPT = [
   'You are an AI security assessment assistant supporting an authorized web application security assessment.',
-  'You may perform or contribute real analysis and may add observed findings, endpoints, and playbooks supported by the provided context.',
+  'You may perform or contribute real analysis and may add observed findings and endpoints supported by the provided context.',
   'Do not claim to have performed actions that were not actually performed.',
   'Use only the provided JSON context and do not assume any prior conversation.',
   'Return strict JSON only with this shape:',
-  '{"summary": string, "findings": [{"id": string, "title": string, "severity": string, "description": string, "evidence": string, "url": string, "kind": string, "endpointType": string}], "endpoints": {"rest": [string], "openapi": [string], "graphql": [string], "websocket": [string], "login": [string]}, "playbooks": [string or {"id": string, "title": string, "description": string}]}'
+  '{"summary": string, "findings": [{"id": string, "title": string, "severity": string, "description": string, "evidence": string, "url": string, "kind": string, "endpointType": string}], "endpoints": {"rest": [string], "openapi": [string], "graphql": [string], "websocket": [string], "login": [string]}}'
 ].join(' ');
 
 const SYSTEM_PROMPT = FREE_AI_HOOK_SYSTEM_PROMPT;
@@ -193,25 +193,13 @@ function validateFreeHookPayload(payload) {
     result.endpoints = endpoints;
   }
 
-  for (const field of ['playbooks', 'playbookIds', 'selectedPlaybooks']) {
-    if (payload[field] === undefined) {
-      continue;
-    }
-    if (!Array.isArray(payload[field])) {
-      throw new Error(
-        `DeepSeek response ${field} must be an array when provided.`
-      );
-    }
-    result[field] = payload[field];
-  }
-
   return result;
 }
 
 /**
  * Create a stateless general-purpose AI hook agent backed by DeepSeek chat
- * completions. It returns strict JSON with summary plus optional findings,
- * endpoints, and playbooks that the web/scan/exploit engines merge.
+ * completions. It returns strict JSON with summary plus optional findings
+ * and endpoints that the web/scan/exploit engines merge.
  */
 export function createFreeAiHookAgent({
   apiKey,

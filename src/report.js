@@ -271,7 +271,6 @@ function buildVerificationRows(verifications) {
       });
       const attempts = Number.isInteger(record.attempts) ? record.attempts : 2;
       const findingId = firstString(record.findingId, record.id, `Verification ${index + 1}`);
-      const playbookId = firstString(record.playbookId);
       const checkedAt = firstString(record.checkedAt);
       const reason = firstString(record.reason);
       const evidence = Array.isArray(record.evidence)
@@ -286,7 +285,6 @@ function buildVerificationRows(verifications) {
         <td><code>${escapeHtml(attempts)}</code></td>
         <td>
           <div class="table-primary">${escapeHtml(findingId)}</div>
-          ${playbookId !== '' ? `<div class="table-secondary">${escapeHtml(playbookId)}</div>` : ''}
         </td>
         <td>${checkedAt !== '' ? `<code>${escapeHtml(checkedAt)}</code>` : '&mdash;'}</td>
         <td>
@@ -299,29 +297,60 @@ function buildVerificationRows(verifications) {
     .join('');
 }
 
-function buildPlaybookChips(playbooks) {
-  return playbooks
-    .map((playbook, index) => {
-      if (!isPlainObject(playbook)) {
-        return '';
-      }
-      const id = firstString(playbook.id, `playbook-${index + 1}`);
-      const title = firstString(playbook.title);
-      const description = firstString(playbook.description, playbook.reason);
-      const appliesTo = Array.isArray(playbook.appliesTo)
-        ? playbook.appliesTo.filter((item) => typeof item === 'string' && item.trim() !== '')
-        : [];
-      return `<div class="playbook-chip">
-        <div class="playbook-chip-head">
-          <span class="playbook-id">${escapeHtml(id)}</span>
-          ${title !== '' ? `<span class="playbook-title">${escapeHtml(title)}</span>` : ''}
-        </div>
-        ${description !== '' ? `<p class="playbook-description">${escapeHtml(description)}</p>` : ''}
-        ${appliesTo.length > 0 ? `<div class="playbook-tags">${appliesTo.map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
-      </div>`;
+function buildGraphSection(graph) {
+  if (!isPlainObject(graph)) {
+    return '';
+  }
+  const rawFacts = Array.isArray(graph.facts)
+    ? graph.facts.filter(isPlainObject)
+    : [];
+  const facts = rawFacts.filter((fact) => findingStrictlyVerified(fact));
+  const intents = Array.isArray(graph.intents)
+    ? graph.intents.filter(isPlainObject)
+    : [];
+  const hints = Array.isArray(graph.hints)
+    ? graph.hints.filter(isPlainObject)
+    : [];
+  if (facts.length === 0 && intents.length === 0 && hints.length === 0) {
+    return '';
+  }
+  const factItems = facts
+    .map((fact) => {
+      const title = firstString(fact.title, fact.id, 'Verified fact');
+      const severity = normalizeSeverity(fact.severity);
+      const url = firstString(fact.url);
+      const evidence = firstString(fact.evidence);
+      return `<li class="graph-item"><span class="graph-badge badge-${severity}">${escapeHtml(severity)}</span> <strong>${escapeHtml(title)}</strong>${url !== '' ? ` <code>${escapeHtml(url)}</code>` : ''}${evidence !== '' ? `<div class="graph-detail">${escapeHtml(evidence)}</div>` : ''}</li>`;
     })
-    .filter((chip) => chip !== '')
     .join('');
+  const intentItems = intents
+    .map((intent) => {
+      const title = firstString(intent.title, intent.direction, intent.id, 'Intent');
+      const direction = firstString(intent.direction);
+      const status = firstString(intent.status, 'open');
+      const claimedBy = firstString(intent.claimedBy);
+      const summary = firstString(intent.summary);
+      return `<li class="graph-item"><span class="graph-status status-${escapeHtml(status)}">${escapeHtml(status)}</span> <strong>${escapeHtml(title)}</strong>${direction !== '' && direction !== title ? `<div class="graph-detail">${escapeHtml(direction)}</div>` : ''}${claimedBy !== '' ? `<div class="graph-detail">worker: ${escapeHtml(claimedBy)}</div>` : ''}${summary !== '' ? `<div class="graph-detail">${escapeHtml(summary)}</div>` : ''}</li>`;
+    })
+    .join('');
+  const hintItems = hints
+    .map((hint) => {
+      const text = firstString(hint.text, hint.id, 'Hint');
+      const source = firstString(hint.source);
+      return `<li class="graph-item">${escapeHtml(text)}${source !== '' ? ` <span class="graph-detail">(${escapeHtml(source)})</span>` : ''}</li>`;
+    })
+    .join('');
+  return `<section class="report-section" id="fact-intent-graph" aria-labelledby="graph-heading">
+    <div class="section-head">
+      <h2 id="graph-heading">Fact-Intent Graph</h2>
+      <span class="section-count">${facts.length} verified fact${facts.length === 1 ? '' : 's'} &middot; ${intents.length} intent${intents.length === 1 ? '' : 's'} &middot; ${hints.length} hint${hints.length === 1 ? '' : 's'}</span>
+    </div>
+    <div class="graph-grid">
+      <div class="graph-panel"><h3>Verified facts</h3>${factItems !== '' ? `<ul class="graph-list">${factItems}</ul>` : '<p class="graph-detail">No verified facts recorded.</p>'}</div>
+      <div class="graph-panel"><h3>Intents</h3>${intentItems !== '' ? `<ul class="graph-list">${intentItems}</ul>` : '<p class="graph-detail">No intents recorded.</p>'}</div>
+      <div class="graph-panel"><h3>Operator hints</h3>${hintItems !== '' ? `<ul class="graph-list">${hintItems}</ul>` : '<p class="graph-detail">No operator hints recorded.</p>'}</div>
+    </div>
+  </section>`;
 }
 
 function buildTimeline(steps) {
@@ -433,9 +462,6 @@ export function generateReportHtml(state, options = {}) {
   const verifications = Array.isArray(state.verifications)
     ? state.verifications.filter(isPlainObject)
     : [];
-  const playbooks = Array.isArray(state.playbooks)
-    ? state.playbooks.filter(isPlainObject)
-    : [];
   const steps = stepList(state);
 
   const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
@@ -498,17 +524,7 @@ export function generateReportHtml(state, options = {}) {
         </section>`
       : '';
 
-  const playbookChips = buildPlaybookChips(playbooks);
-  const playbookSection =
-    playbookChips !== ''
-      ? `<section class="report-section" id="playbooks" aria-labelledby="playbooks-heading">
-          <div class="section-head">
-            <h2 id="playbooks-heading">Playbooks selected</h2>
-            <span class="section-count">${playbooks.length} playbook${playbooks.length === 1 ? '' : 's'}</span>
-          </div>
-          <div class="playbook-grid">${playbookChips}</div>
-        </section>`
-      : '';
+  const graphSection = buildGraphSection(state.graph);
 
   const timeline = buildTimeline(steps);
   const timelineSection =
@@ -785,13 +801,13 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
 .table-reason { color: #fecdd3; margin-bottom: 6px; overflow-wrap: anywhere; }
 .table-evidence summary { cursor: pointer; color: var(--accent); font-size: 0.78rem; }
 .table-evidence pre { margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; background: #080d18; max-width: 420px; max-height: 220px; }
-.playbook-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
-.playbook-chip { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px; break-inside: avoid; }
-.playbook-chip-head { display: flex; flex-direction: column; gap: 4px; }
-.playbook-id { font-family: var(--mono); font-size: 0.74rem; color: var(--accent); overflow-wrap: anywhere; }
-.playbook-title { font-weight: 700; font-size: 0.92rem; }
-.playbook-description { margin: 7px 0 0; color: var(--muted); font-size: 0.8rem; }
-.playbook-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.graph-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.graph-panel { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px; break-inside: avoid; }
+.graph-panel h3 { margin: 0 0 9px; font-size: 0.92rem; }
+.graph-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.graph-item { font-size: 0.82rem; color: #cbd5e1; overflow-wrap: anywhere; }
+.graph-detail { margin-top: 4px; color: var(--muted); font-size: 0.76rem; overflow-wrap: anywhere; }
+.graph-badge, .graph-status { display: inline-block; border-radius: 999px; padding: 1px 7px; font-size: 0.66rem; font-weight: 700; text-transform: uppercase; border: 1px solid var(--border); }
 .tag { font-size: 0.68rem; color: #cbd5e1; background: rgba(148, 163, 184, 0.12); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
 .timeline { position: relative; display: grid; gap: 8px; }
 .timeline-item { border: 1px solid var(--border); border-radius: 13px; background: var(--panel); overflow: hidden; break-inside: avoid; }
@@ -843,18 +859,18 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
   :root { --text: #111827; --muted: #4b5563; --border: #d1d5db; --border-strong: #9ca3af; }
   body { background: #fff !important; color: #111827; }
   .page { max-width: none; padding: 0; }
-  .hero, .panel, .finding-card, .playbook-chip, .timeline-item, .table-wrap, .empty-state {
+  .hero, .panel, .finding-card, .graph-panel, .timeline-item, .table-wrap, .empty-state {
     background: #fff !important; color: #111827; box-shadow: none;
   }
   .hero { border-color: #9ca3af; }
   .wordmark span { color: #111827; background: none; -webkit-text-fill-color: #111827; }
   .target-line { color: #111827; background: #f3f4f6; border-color: #d1d5db; }
-  .hero-summary, .finding-description, .step-summary, .playbook-description { color: #1f2937; }
+  .hero-summary, .finding-description, .step-summary, .graph-detail { color: #1f2937; }
   .finding-meta, .section-count, .timeline-count, .timeline-meta { color: #4b5563; }
   .meta-item code, td code, .evidence-code { color: #111827; background: #f9fafb; }
   .evidence-wrap, .evidence-head, .table-evidence pre { background: #f9fafb !important; border-color: #d1d5db; }
   .no-print, .toolbar { display: none !important; }
-  .finding-card, .timeline-item, .playbook-chip { break-inside: avoid; page-break-inside: avoid; }
+  .finding-card, .timeline-item, .graph-panel { break-inside: avoid; page-break-inside: avoid; }
   .report-section { margin-top: 20px; }
   a { color: #111827; text-decoration: underline; }
 }
@@ -926,7 +942,7 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
   </section>
 
   ${verificationSection}
-  ${playbookSection}
+  ${graphSection}
   ${timelineSection}
 
   <footer class="report-footer">

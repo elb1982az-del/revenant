@@ -167,8 +167,7 @@ test('free AI hook agent uses a general assessment prompt and parses additions',
           endpoints: {
             rest: ['https://example.test/api'],
             graphql: ['https://example.test/graphql']
-          },
-          playbooks: ['rest.openapi.authz', { id: 'custom.hook', title: 'Custom' }]
+          }
         })
       )
     });
@@ -192,14 +191,12 @@ test('free AI hook agent uses a general assessment prompt and parses additions',
   assert.equal(/do not contact/i.test(systemPrompt), false);
   assert.match(systemPrompt, /"findings"/);
   assert.match(systemPrompt, /"endpoints"/);
-  assert.match(systemPrompt, /"playbooks"/);
   assert.equal(calls[0].body.messages[1].content, JSON.stringify(sampleContext));
 
   assert.equal(result.summary, 'Authorized assessment additions.');
   assert.equal(result.findings.length, 1);
   assert.equal(result.findings[0].id, 'ai-hook-1');
   assert.deepEqual(result.endpoints.rest, ['https://example.test/api']);
-  assert.equal(result.playbooks.length, 2);
 });
 
 test('DeepSeek adapter respects returned synthetic flag or defaults it to false', async () => {

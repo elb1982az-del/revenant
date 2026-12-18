@@ -534,6 +534,23 @@ export function computeFindingsSummary(findings) {
   return { counts, total: list.length, verified };
 }
 
+function formatGraphStats(graph) {
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) {
+    return '';
+  }
+  const facts = Array.isArray(graph.facts) ? graph.facts : [];
+  const intents = Array.isArray(graph.intents) ? graph.intents : [];
+  const hints = Array.isArray(graph.hints) ? graph.hints : [];
+  const counts = { open: 0, claimed: 0, done: 0, blocked: 0 };
+  for (const intent of intents) {
+    const status = intent && typeof intent.status === 'string' ? intent.status : 'open';
+    if (counts[status] !== undefined) {
+      counts[status] += 1;
+    }
+  }
+  return `Graph: ${facts.length} fact(s), ${intents.length} intent(s) (${counts.done} done, ${counts.open} open, ${counts.claimed} claimed, ${counts.blocked} blocked), ${hints.length} hint(s)`;
+}
+
 function operationStatus(state, activeOp) {
   if (activeOp && activeOp.status === 'stopped') {
     return 'STOPPED';
@@ -959,6 +976,12 @@ function renderCompactDashboard(context) {
   push(
     paintText(UI.heading, 'PID: ', color) + paintText(UI.text, String(pid), color)
   );
+  const graphStats = formatGraphStats(state?.graph);
+  if (graphStats !== '') {
+    for (const line of wrapText(graphStats, width)) {
+      push(paintText(UI.text, line, color));
+    }
+  }
   push('');
 
   push(paintText(UI.heading, 'Operators', color));
@@ -1205,6 +1228,10 @@ export function renderDashboard(stateOrOptions, options = {}) {
       `${paint('1;38;5;81', 'Elapsed')} : ${formatElapsed(elapsedMs)}`,
       `${paint('1;38;5;81', 'PID    ')} : ${pid}`
     ];
+    const graphStats = formatGraphStats(state?.graph);
+    if (graphStats !== '') {
+      opLines.push(`${paint('1;38;5;81', 'Graph  ')} : ${graphStats}`);
+    }
     styled.push(
       ...renderRoundedBox('OPERATION', opLines, {
         color: true,
@@ -1292,6 +1319,10 @@ export function renderDashboard(stateOrOptions, options = {}) {
   lines.push(`  State   : ${status}`);
   lines.push(`  Elapsed : ${formatElapsed(elapsedMs)}`);
   lines.push(`  PID     : ${pid}`);
+  const graphStats = formatGraphStats(state?.graph);
+  if (graphStats !== '') {
+    lines.push(`  ${graphStats}`);
+  }
   lines.push('');
 
   lines.push(paint('1', 'Operators'));
@@ -1589,7 +1620,7 @@ async function startOperation(io, reader, { stdin, stdout, activeState }) {
 
   try {
     if (child.stdin && typeof child.stdin.write === 'function') {
-      child.stdin.write('y\n');
+      child.stdin.write('y\ny\n');
       if (typeof child.stdin.end === 'function') {
         child.stdin.end();
       }

@@ -19,7 +19,7 @@ function ioWithInput(input, env = {}, spawn) {
   const stdout = captureStream();
   const stderr = captureStream();
   return {
-    stdin: Readable.from(input === null ? [] : [input]),
+    stdin: Readable.from(input === null ? [] : [/^\s*(y|yes)\s*$/i.test(String(input)) ? `${String(input).replace(/\r?\n$/, '')}\ny\n` : input]),
     stdout: stdout.stream,
     stderr: stderr.stream,
     env,

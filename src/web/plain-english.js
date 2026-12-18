@@ -70,7 +70,7 @@ export function formatPlainEnglishResults(state) {
         const title =
           typeof finding.title === 'string' && finding.title !== ''
             ? finding.title
-            : finding.playbookId ?? finding.id ?? 'Exploit finding';
+            : finding.probeId ?? finding.id ?? 'Exploit finding';
         const description =
           typeof finding.description === 'string' ? finding.description : '';
         const evidence =

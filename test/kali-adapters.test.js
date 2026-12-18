@@ -183,6 +183,7 @@ test('CLI tools command shows plan preview and waits for y/N before any tool run
     assert.match(denyOut.text(), /No tool has been run yet/);
     assert.match(denyOut.text(), /Approve this plan\? \[y\/N\]/);
     assert.equal(denied.calls.filter((call) => call.command === 'whatweb').length, 0);
+    assert.equal(denied.calls.length, 0, 'no probe or execFile may run before approval');
 
     const allowed = fakeExec({ runs: [{ stdout: `${line}\n` }] });
     const allowOut = captureStream();

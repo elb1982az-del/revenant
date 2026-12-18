@@ -142,9 +142,6 @@ export function normalizeAiFinding(raw, options = {}) {
   ) {
     finding.endpointType = defaultEndpointType;
   }
-  if (typeof raw.playbookId === 'string' && raw.playbookId.trim() !== '') {
-    finding.playbookId = raw.playbookId.trim();
-  }
   if (typeof raw.confidence === 'string' && raw.confidence.trim() !== '') {
     finding.confidence = raw.confidence.trim();
   }

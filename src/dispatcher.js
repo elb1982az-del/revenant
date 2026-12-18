@@ -45,12 +45,30 @@ function normalizeAgentResult(result, stepId) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     throw new Error('Agent result must be an object with summary and findings.');
   }
-  if (!Array.isArray(result.findings)) {
+  const graph =
+    result.graph === undefined
+      ? undefined
+      : result.graph &&
+          typeof result.graph === 'object' &&
+          !Array.isArray(result.graph)
+        ? JSON.parse(JSON.stringify(result.graph))
+        : (() => {
+            throw new Error('Agent result graph must be an object when provided.');
+          })();
+  if (result.findings !== undefined && !Array.isArray(result.findings)) {
     throw new Error('Agent result must include a findings array.');
   }
+  if (!Array.isArray(result.findings) && !graph) {
+    throw new Error('Agent result must include a findings array.');
+  }
+  const rawFindings = Array.isArray(result.findings)
+    ? result.findings
+    : Array.isArray(graph?.facts)
+      ? graph.facts
+      : [];
 
   const summary = typeof result.summary === 'string' ? result.summary : '';
-  const findings = result.findings.map((finding, index) => {
+  const findings = rawFindings.map((finding, index) => {
     if (!finding || typeof finding !== 'object' || Array.isArray(finding)) {
       throw new Error(`Agent finding ${index + 1} must be an object.`);
     }
@@ -64,23 +82,6 @@ function normalizeAgentResult(result, stepId) {
       synthetic: typeof finding.synthetic === 'boolean' ? finding.synthetic : false
     };
   });
-
-  let playbooks = [];
-  if (result.playbooks !== undefined) {
-    if (!Array.isArray(result.playbooks)) {
-      throw new Error('Agent result playbooks must be an array when provided.');
-    }
-    playbooks = result.playbooks.map((playbook, index) => {
-      if (!playbook || typeof playbook !== 'object' || Array.isArray(playbook)) {
-        throw new Error(`Agent playbook ${index + 1} must be an object.`);
-      }
-      const copy = { ...playbook };
-      if (Array.isArray(copy.appliesTo)) {
-        copy.appliesTo = [...copy.appliesTo];
-      }
-      return copy;
-    });
-  }
 
   let verifications = [];
   if (result.verifications !== undefined) {
@@ -125,10 +126,35 @@ function normalizeAgentResult(result, stepId) {
     telemetry = { ...result.telemetry };
   }
 
+  if (graph && Array.isArray(graph.facts)) {
+    for (const fact of graph.facts) {
+      if (!fact || typeof fact !== 'object' || Array.isArray(fact)) {
+        continue;
+      }
+      if (!fact.verification || typeof fact.verification !== 'object') {
+        continue;
+      }
+      const derivedId = `verify-${fact.id}`;
+      const already = verifications.some(
+        (record) =>
+          record.id === derivedId ||
+          (record.findingId && fact.id && record.findingId === fact.id)
+      );
+      if (!already) {
+        verifications.push({
+          ...fact.verification,
+          id: derivedId,
+          findingId: fact.id,
+          ...(fact.tool ? { tool: fact.tool } : {})
+        });
+      }
+    }
+  }
+
   return {
     summary,
     findings,
-    playbooks,
+    ...(graph !== undefined ? { graph } : {}),
     verifications,
     ...(aiTrace !== undefined ? { aiTrace } : {}),
     ...(telemetry !== undefined ? { telemetry } : {})
@@ -238,7 +264,7 @@ export async function runDispatcher({
     })),
     steps: {},
     findings: [],
-    playbooks: [],
+    graph: null,
     verifications: [],
     events: [],
     aiTrace: [],
@@ -254,7 +280,7 @@ export async function runDispatcher({
       finishedAt: null,
       summary: null,
       findings: [],
-      playbooks: [],
+      graph: null,
       verifications: [],
       aiTrace: [],
       telemetry: null,
@@ -396,7 +422,7 @@ export async function runDispatcher({
     stepState.finishedAt = null;
     stepState.summary = null;
     stepState.findings = [];
-    stepState.playbooks = [];
+    stepState.graph = null;
     stepState.verifications = [];
     stepState.aiTrace = [];
     stepState.telemetry = null;
@@ -419,7 +445,8 @@ export async function runDispatcher({
         stepState.finishedAt = finishedAt;
         stepState.summary = normalized.summary;
         stepState.findings = normalized.findings;
-        stepState.playbooks = normalized.playbooks;
+        stepState.graph =
+          normalized.graph !== undefined ? normalized.graph : null;
         stepState.verifications = normalized.verifications;
         if (normalized.aiTrace !== undefined) {
           stepState.aiTrace = normalized.aiTrace.map((entry) => ({
@@ -453,11 +480,8 @@ export async function runDispatcher({
             synthetic: finding.synthetic
           });
         }
-        for (const playbook of normalized.playbooks) {
-          state.playbooks.push({
-            ...playbook,
-            stepId
-          });
+        if (normalized.graph !== undefined) {
+          state.graph = JSON.parse(JSON.stringify(normalized.graph));
         }
         for (const verification of normalized.verifications) {
           state.verifications.push({
@@ -480,7 +504,7 @@ export async function runDispatcher({
         stepState.finishedAt = finishedAt;
         stepState.summary = null;
         stepState.findings = [];
-        stepState.playbooks = [];
+        stepState.graph = null;
         stepState.verifications = [];
         stepState.error = message;
         setPlanStepStatus(stepId, 'failed');

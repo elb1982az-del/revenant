@@ -1,68 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocalHttpsServer } from './fixtures/local-https-server.js';
-import { PLAYBOOKS, getPlaybook, selectPlaybooks } from '../src/playbooks.js';
 import { safeGet } from '../src/web/http.js';
 import { createReconAgent } from '../src/web/recon.js';
 import { createAnalysisAgent } from '../src/web/analysis.js';
 import { createWebEngine } from '../src/web/engine.js';
 
-const ALL_PLAYBOOK_IDS = [
-  'rest.openapi.authz',
-  'rest.input-validation',
-  'graphql.schema-authz',
-  'websocket.handshake-origin',
-  'login.session',
-  'transport.tls-headers'
-];
-
 function targetFromFixture(fixture) {
   return { url: `${fixture.url}/`, origin: fixture.url };
 }
-
-test('playbook catalog is frozen, selects deterministically, and rejects unknown ids', () => {
-  assert.ok(Object.isFrozen(PLAYBOOKS));
-  for (const playbook of PLAYBOOKS) {
-    assert.ok(Object.isFrozen(playbook));
-    assert.ok(Object.isFrozen(playbook.appliesTo));
-    assert.equal(typeof playbook.id, 'string');
-    assert.equal(typeof playbook.title, 'string');
-    assert.equal(typeof playbook.description, 'string');
-    assert.ok(Array.isArray(playbook.appliesTo));
-  }
-  assert.deepEqual(
-    PLAYBOOKS.map((playbook) => playbook.id),
-    ALL_PLAYBOOK_IDS
-  );
-  assert.equal(getPlaybook('rest.openapi.authz').id, 'rest.openapi.authz');
-  assert.equal(getPlaybook('not.real'), undefined);
-
-  const selected = selectPlaybooks(
-    [
-      { id: 'a', endpointType: 'rest', kind: 'openapi', url: 'https://example.test/openapi.json' },
-      { id: 'b', endpointType: 'graphql', kind: 'graphql', url: 'https://example.test/graphql' },
-      { id: 'c', endpointType: 'rest', kind: 'rest', url: 'https://example.test/api' },
-      { id: 'd', endpointType: 'websocket', kind: 'websocket', url: 'https://example.test/ws' },
-      { id: 'e', endpointType: 'login', kind: 'login', url: 'https://example.test/login' }
-    ],
-    { url: 'https://example.test/', origin: 'https://example.test' }
-  );
-  assert.deepEqual(
-    selected.map((playbook) => playbook.id),
-    ALL_PLAYBOOK_IDS
-  );
-  assert.ok(selected.every((playbook) => typeof playbook.reason === 'string'));
-  assert.ok(selected.every((playbook) => getPlaybook(playbook.id) !== undefined));
-
-  const noHttps = selectPlaybooks(
-    [{ id: 'g', endpointType: 'graphql', kind: 'graphql' }],
-    { url: 'http://example.test/', origin: 'http://example.test' }
-  );
-  assert.deepEqual(
-    noHttps.map((playbook) => playbook.id),
-    ['graphql.schema-authz']
-  );
-});
 
 test('safeGet enforces GET/HEAD-only, URL restrictions, and default TLS verification', async () => {
   await assert.rejects(() => safeGet('ftp://example.test/'), /http/i);
@@ -183,7 +129,7 @@ test('Recon against local fixture discovers rest/openapi, graphql, websocket, an
   }
 });
 
-test('Analysis selects all six playbooks deterministically from Recon findings', async () => {
+test('Analysis summarizes prerequisite findings deterministically without fixed selections', async () => {
   const fixture = await startLocalHttpsServer();
   try {
     const target = targetFromFixture(fixture);
@@ -224,38 +170,9 @@ test('Analysis selects all six playbooks deterministically from Recon findings',
     const first = await analysis(context);
     const second = await analysis(context);
     assert.deepEqual(first, second);
-
-    assert.deepEqual(
-      first.playbooks.map((playbook) => playbook.id),
-      ALL_PLAYBOOK_IDS
-    );
-    for (const playbook of first.playbooks) {
-      assert.deepEqual(
-        Object.keys(playbook).sort(),
-        ['appliesTo', 'description', 'id', 'reason', 'title']
-      );
-      assert.ok(Array.isArray(playbook.appliesTo));
-      assert.equal(typeof playbook.reason, 'string');
-      assert.equal(getPlaybook(playbook.id).id, playbook.id);
-    }
-
-    assert.equal(first.findings.length, ALL_PLAYBOOK_IDS.length);
-    for (const finding of first.findings) {
-      const matchingPlaybook = first.playbooks.find(
-        (playbook) => `playbook-${playbook.id}` === finding.id
-      );
-      assert.ok(matchingPlaybook);
-      assert.equal(finding.synthetic, false);
-      assert.equal(finding.source, 'analysis');
-      assert.equal(finding.category, 'playbook');
-      assert.equal(finding.endpointType, 'playbook');
-      assert.equal(finding.kind, 'playbook-selection');
-      assert.equal(finding.playbookId, matchingPlaybook.id);
-      assert.equal(finding.title, matchingPlaybook.title);
-      assert.equal(finding.description, matchingPlaybook.description);
-      assert.equal(finding.severity, 'info');
-      assert.equal(finding.evidence, matchingPlaybook.reason);
-    }
+    assert.deepEqual(first.findings, []);
+    assert.equal(typeof first.summary, 'string');
+    assert.match(first.summary, /Collected \d+ prerequisite finding/);
   } finally {
     await fixture.close();
   }
@@ -376,23 +293,12 @@ test('Recon AI hook receives clean context and merges AI findings and endpoints'
   }
 });
 
-test('Analysis AI hook receives clean catalog/findings context and merges AI playbooks and findings', async () => {
+test('Analysis AI hook receives clean findings context and merges AI findings', async () => {
   const recorded = [];
   const aiAgent = async (aiContext) => {
     recorded.push(aiContext);
     return {
       summary: 'Fake analysis summary.',
-      playbooks: [
-        'not.a.real.playbook',
-        { id: 'rest.openapi.authz', title: 'Duplicate should not override' },
-        {
-          id: 'custom.ai.playbook',
-          title: 'Custom AI playbook',
-          description: 'Custom AI description.'
-        }
-      ],
-      playbookIds: ['also.not.real', 'not.a.real.playbook'],
-      selectedPlaybooks: [{ id: 'another.custom.playbook' }],
       findings: [
         { id: 'bogus' },
         {
@@ -453,14 +359,9 @@ test('Analysis AI hook receives clean catalog/findings context and merges AI pla
 
   assert.equal(recorded.length, 1);
   const aiContext = recorded[0];
-  assert.deepEqual(Object.keys(aiContext).sort(), ['catalog', 'findings', 'step', 'target']);
+  assert.deepEqual(Object.keys(aiContext).sort(), ['findings', 'step', 'target']);
   assert.deepEqual(Object.keys(aiContext.target).sort(), ['origin', 'url']);
   assert.deepEqual(Object.keys(aiContext.step).sort(), ['description', 'id', 'title']);
-  assert.equal(aiContext.catalog.length, PLAYBOOKS.length);
-  for (const entry of aiContext.catalog) {
-    assert.deepEqual(Object.keys(entry).sort(), ['appliesTo', 'id', 'title']);
-    assert.equal(getPlaybook(entry.id).id, entry.id);
-  }
   for (const finding of aiContext.findings) {
     assert.equal('secretExtra' in finding, false);
     assert.equal('state' in finding, false);
@@ -471,53 +372,6 @@ test('Analysis AI hook receives clean catalog/findings context and merges AI pla
   }
 
   assert.equal(result.summary, 'Fake analysis summary.');
-  const playbookIds = result.playbooks.map((playbook) => playbook.id);
-  assert.deepEqual(playbookIds.slice(0, 4), [
-    'rest.openapi.authz',
-    'rest.input-validation',
-    'login.session',
-    'transport.tls-headers'
-  ]);
-  for (const addedId of [
-    'not.a.real.playbook',
-    'custom.ai.playbook',
-    'also.not.real',
-    'another.custom.playbook'
-  ]) {
-    assert.equal(
-      playbookIds.filter((id) => id === addedId).length,
-      1,
-      `expected ${addedId} once`
-    );
-  }
-  const deterministicRest = result.playbooks.find(
-    (playbook) => playbook.id === 'rest.openapi.authz'
-  );
-  assert.equal(deterministicRest.title, getPlaybook('rest.openapi.authz').title);
-  const unknownPlaybook = result.playbooks.find(
-    (playbook) => playbook.id === 'not.a.real.playbook'
-  );
-  assert.equal(unknownPlaybook.title, 'not.a.real.playbook');
-  assert.equal(typeof unknownPlaybook.description, 'string');
-  assert.ok(unknownPlaybook.description.length > 0);
-  assert.ok(Array.isArray(unknownPlaybook.appliesTo));
-  assert.equal(typeof unknownPlaybook.reason, 'string');
-  const customPlaybook = result.playbooks.find(
-    (playbook) => playbook.id === 'custom.ai.playbook'
-  );
-  assert.equal(customPlaybook.title, 'Custom AI playbook');
-  assert.equal(customPlaybook.description, 'Custom AI description.');
-
-  assert.equal(
-    result.findings.filter((finding) => finding.kind === 'playbook-selection').length,
-    result.playbooks.length
-  );
-  assert.ok(
-    result.findings.some(
-      (finding) => finding.id === 'playbook-not.a.real.playbook'
-    )
-  );
-
   const aiFinding = result.findings.find(
     (finding) => finding.id === 'ai-analysis-finding-1'
   );
@@ -546,8 +400,7 @@ test('Web engine routes routes to recon, report to analysis, and other steps to 
     reconAgent: makeAgent('recon', { summary: 'recon', findings: [], endpoints: {} }),
     analysisAgent: makeAgent('analysis', {
       summary: 'analysis',
-      findings: [],
-      playbooks: []
+      findings: []
     }),
     fallbackAgent: makeAgent('fallback', { summary: 'fallback', findings: [] })
   });

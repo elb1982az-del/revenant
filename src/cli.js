@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -14,7 +15,9 @@ import {
 } from './plan.js';
 import {
   APPROVAL_PROMPT,
+  SAVE_RUN_PROMPT,
   askForApproval,
+  createPromptReader,
   outcomeMessage
 } from './orchestrator.js';
 import { createDummyAgent } from './agents.js';
@@ -63,6 +66,7 @@ export const USAGE = [
   '',
   'Quick start:',
   '  revenant https://example.test',
+  '  revenant ai https://example.test --hint "focus on admin" --workers 2',
   '  revenant scan https://example.test',
   '  revenant dummy 192.0.2.10',
   '  revenant dummy 192.0.2.0/29',
@@ -76,7 +80,7 @@ export const USAGE = [
   '',
   'Subcommand aliases (equivalent to --engine <name>), plus management commands:',
   '  ai, deepseek   Autonomous DeepSeek agent (ai is the default)',
-  '  web            Route discovery and playbook analysis',
+  '  web            Route discovery and analysis',
   '  exploit        Deterministic probes with proof and verification',
   '  scan           Adaptive crawl, checks, and verification',
   '  dummy          Explicit offline stub with synthetic findings',
@@ -89,8 +93,10 @@ export const USAGE = [
   '',
   'Options:',
   '  --engine <name>       Engine: ai (default), deepseek, dummy, web, exploit, or scan',
-  `  --state <path>        State file path (default: ${DEFAULT_STATE_PATH})`,
+  `  --state <path>        Preferred save path (never overwritten; default unique state/run-<timestamp>.json)`,
   '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
+  '  --workers <n>         Parallel AI graph workers, 1..8 (default: concurrency, else 3)',
+  '  --hint <text>         Operator guidance hint for the AI graph (repeatable)',
   '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, scan, or test-live)',
   '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
   '  --width <n>           Dashboard width override, 32..120 (default: terminal width)',
@@ -98,11 +104,17 @@ export const USAGE = [
   '  --version             Show the version and exit',
   '',
   'Engines:',
-  '  ai / deepseek  Autonomous agent using DeepSeek tool calling.',
-  '  web            HTTP route discovery plus playbook analysis.',
+  '  ai / deepseek  Parallel Fact-Intent Graph agents using DeepSeek tool calling.',
+  '  web            HTTP route discovery plus analysis.',
   '  exploit        Probes with proof records and independent verification.',
   '  scan           Same-origin adaptive scan with verified checks.',
   '  dummy          Offline stub; performs no network activity.',
+  '',
+  'Hints are operator guidance stored in the shared Fact-Intent Graph; workers read',
+  'the graph, discover installed Kali arsenal tools at runtime, and add only',
+  'strictly verified Facts. --workers sets parallel graph workers; --concurrency',
+  'sets dispatcher step concurrency. If --workers is omitted, concurrency (or 3)',
+  'is used for AI workers.',
   '',
   'Host/network targets (hostname, IPv4/IPv6, optional port, or CIDR) run DNS',
   'recon and a quick nmap scan on the routes step and a plain-English summary on',
@@ -128,7 +140,10 @@ function normalizeEngineAlias(argv) {
 function parseArguments(argv) {
   let engine = 'ai';
   let statePath = DEFAULT_STATE_PATH;
+  let statePathExplicit = false;
   let concurrency = 3;
+  let workers = null;
+  let hints = [];
   let insecure = false;
   let targetArg = null;
 
@@ -186,6 +201,7 @@ function parseArguments(argv) {
       }
       index = result.nextIndex;
       statePath = result.value;
+      statePathExplicit = true;
       continue;
     }
 
@@ -213,6 +229,49 @@ function parseArguments(argv) {
         };
       }
       concurrency = parsed;
+      continue;
+    }
+
+    if (arg.startsWith('--hint')) {
+      const inline = arg.startsWith('--hint=') ? arg.slice('--hint='.length) : undefined;
+      if (arg !== '--hint' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--hint', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      const hint = result.value.trim();
+      if (hint === '') {
+        return { error: 'option --hint requires a non-empty value.' };
+      }
+      hints.push(hint);
+      continue;
+    }
+
+    if (arg.startsWith('--workers')) {
+      const inline = arg.startsWith('--workers=') ? arg.slice('--workers='.length) : undefined;
+      if (arg !== '--workers' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--workers', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      if (!/^\d+$/.test(result.value)) {
+        return {
+          error: `invalid workers: ${result.value} (expected an integer from 1 to 8).`
+        };
+      }
+      const parsedWorkers = Number.parseInt(result.value, 10);
+      if (parsedWorkers < 1 || parsedWorkers > 8) {
+        return {
+          error: `invalid workers: ${result.value} (expected an integer from 1 to 8).`
+        };
+      }
+      workers = parsedWorkers;
       continue;
     }
 
@@ -253,7 +312,10 @@ function parseArguments(argv) {
     options: {
       engine,
       statePath,
+      statePathExplicit,
       concurrency,
+      workers: workers ?? concurrency,
+      hints,
       insecure,
       targetArg
     }
@@ -278,6 +340,81 @@ function progressLine(event) {
 
 function sectionHeader(title) {
   return `\n${title}\n${'-'.repeat(title.length)}\n`;
+}
+
+function stateFilenameTimestamp(date = new Date()) {
+  return date.toISOString().replace(/[:.]/g, '-');
+}
+
+async function pathExists(filePath) {
+  try {
+    await lstat(filePath);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/**
+ * Save a completed run to a brand-new state file. Existing files are never
+ * overwritten or appended to: the write uses flag `wx` and colliding names get
+ * a unique suffix. Default runs use state/run-<timestamp>.json.
+ */
+async function saveRunStateFile(state, { requestedPath, explicit, now = new Date() } = {}) {
+  const stamp = stateFilenameTimestamp(now);
+  const parsedRequested =
+    typeof requestedPath === 'string' && requestedPath.trim() !== ''
+      ? path.parse(requestedPath)
+      : null;
+  let candidate;
+  if (explicit && parsedRequested) {
+    candidate = requestedPath;
+    if (await pathExists(candidate)) {
+      candidate = path.join(
+        parsedRequested.dir,
+        `${parsedRequested.name}-run-${stamp}${parsedRequested.ext || '.json'}`
+      );
+    }
+  } else {
+    candidate = path.join(path.dirname(DEFAULT_STATE_PATH), `run-${stamp}.json`);
+  }
+  await mkdir(path.dirname(candidate), { recursive: true });
+  const content = `${JSON.stringify(state, null, 2)}\n`;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      await writeFile(candidate, content, { encoding: 'utf8', flag: 'wx' });
+      return candidate;
+    } catch (error) {
+      if (!error || error.code !== 'EEXIST') {
+        throw error;
+      }
+      const parsed = path.parse(candidate);
+      candidate = path.join(
+        parsed.dir,
+        `${parsed.name}-${attempt + 2}${parsed.ext || '.json'}`
+      );
+    }
+  }
+  throw new Error('Could not find a unique state filename to save this run.');
+}
+
+function formatGraphSummary(graph) {
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) {
+    return '';
+  }
+  const facts = Array.isArray(graph.facts) ? graph.facts : [];
+  const intents = Array.isArray(graph.intents) ? graph.intents : [];
+  const hints = Array.isArray(graph.hints) ? graph.hints : [];
+  const counts = { open: 0, claimed: 0, done: 0, blocked: 0 };
+  for (const intent of intents) {
+    const status =
+      intent && typeof intent.status === 'string' ? intent.status : 'open';
+    if (counts[status] !== undefined) {
+      counts[status] += 1;
+    }
+  }
+  return `Fact-Intent Graph: ${facts.length} verified fact(s), ${intents.length} intent(s) (${counts.done} done, ${counts.open} open, ${counts.claimed} claimed, ${counts.blocked} blocked), ${hints.length} hint(s).`;
 }
 
 function formatFindingsBySeverity(findings) {
@@ -684,9 +821,11 @@ async function runToolsCommand(argv, io, env) {
   }
   const selected = toolNames || [...KALI_TOOL_NAMES];
   const execOption = typeof io.execFileImpl === 'function' ? { execFileImpl: io.execFileImpl } : {};
+  // Registry metadata only before approval: no which/binary probe or execFile
+  // happens until the operator explicitly approves the plan.
   const adapterRows = await listKaliAdapters({
     ...execOption,
-    checkAvailability: true
+    checkAvailability: false
   });
   const selectedRows = adapterRows.filter((row) => selected.includes(row.name));
 
@@ -716,8 +855,7 @@ async function runToolsCommand(argv, io, env) {
   const results = [];
   const findings = [];
   for (const name of selected) {
-    const row = adapterRows.find((item) => item.name === name);
-    stdout.write(`… ${name}: ${row?.installed ? 'running (two bounded runs)' : 'missing; adapter skipped'}\n`);
+    stdout.write(`… ${name}: running (two bounded runs; availability checked after approval)\n`);
     const result = await runKaliAdapter(name, target, {
       ...execOption,
       ...(timeoutMs !== null ? { timeoutMs } : {}),
@@ -906,24 +1044,6 @@ function mergeAgentResults(deterministicResult, aiResult) {
     findings.push(finding);
   }
 
-  const playbooks = [];
-  const seenPlaybookIds = new Set();
-  for (const playbook of [
-    ...(Array.isArray(deterministic.playbooks) ? deterministic.playbooks : []),
-    ...(Array.isArray(ai.playbooks) ? ai.playbooks : [])
-  ]) {
-    if (!playbook || typeof playbook !== 'object' || Array.isArray(playbook)) {
-      continue;
-    }
-    if (typeof playbook.id === 'string' && playbook.id !== '') {
-      if (seenPlaybookIds.has(playbook.id)) {
-        continue;
-      }
-      seenPlaybookIds.add(playbook.id);
-    }
-    playbooks.push(playbook);
-  }
-
   const verifications = [
     ...(Array.isArray(deterministic.verifications)
       ? deterministic.verifications
@@ -938,7 +1058,21 @@ function mergeAgentResults(deterministicResult, aiResult) {
     .filter((part) => part !== '')
     .join(' ');
 
-  return { summary, findings, playbooks, verifications };
+  const graph =
+    ai.graph && typeof ai.graph === 'object' && !Array.isArray(ai.graph)
+      ? ai.graph
+      : deterministic.graph &&
+          typeof deterministic.graph === 'object' &&
+          !Array.isArray(deterministic.graph)
+        ? deterministic.graph
+        : undefined;
+
+  return {
+    summary,
+    findings,
+    ...(graph !== undefined ? { graph } : {}),
+    verifications
+  };
 }
 
 function createHybridAgent(deterministicAgent, aiAgent) {
@@ -1199,7 +1333,16 @@ export async function run(argv, io = {}) {
     return 2;
   }
 
-  const { engine, statePath, concurrency, insecure, targetArg } = parsedArgs.options;
+  const {
+    engine,
+    statePath,
+    statePathExplicit,
+    concurrency,
+    workers,
+    hints,
+    insecure,
+    targetArg
+  } = parsedArgs.options;
 
   let target;
   try {
@@ -1228,12 +1371,23 @@ export async function run(argv, io = {}) {
   }
   stdout.write('\n');
   stdout.write(`${generatePlan(target)}\n\n`);
+  if (hints.length > 0) {
+    stdout.write(`Hints (${hints.length}):\n`);
+    for (const hint of hints) {
+      stdout.write(`  - ${hint}\n`);
+    }
+  } else {
+    stdout.write('Hints (0): none\n');
+  }
+  stdout.write(`AI workers: ${workers} (parallel fact-intent graph)\n\n`);
 
-  const decision = await askForApproval({ stdin, stdout });
+  const prompts = createPromptReader({ stdin, stdout });
+  const decision = await prompts.ask(APPROVAL_PROMPT);
 
   stdout.write('\n');
 
   if (decision !== true) {
+    prompts.close();
     if (decision === false) {
       stdout.write(`${outcomeMessage(false)}\n`);
       return 1;
@@ -1258,6 +1412,7 @@ export async function run(argv, io = {}) {
     (typeof env.DEEPSEEK_API_KEY !== 'string' ||
       env.DEEPSEEK_API_KEY.trim() === '')
   ) {
+    prompts.close();
     stderr.write(
       'Error: DEEPSEEK_API_KEY is missing. Set it in .env or the environment, or use --engine dummy for the offline proof.\n'
     );
@@ -1298,6 +1453,18 @@ export async function run(argv, io = {}) {
                 insecureTls: insecure === true,
                 fetchImpl: io.fetchImpl ?? io.fetch,
                 env,
+                hints,
+                workers,
+                concurrency,
+                ...(typeof io.execFileImpl === 'function'
+                  ? { execFileImpl: io.execFileImpl }
+                  : {}),
+                ...(typeof io.httpRequestImpl === 'function'
+                  ? { httpRequestImpl: io.httpRequestImpl }
+                  : {}),
+                ...(typeof io.listKaliAdaptersImpl === 'function'
+                  ? { listKaliAdaptersImpl: io.listKaliAdaptersImpl }
+                  : {}),
                 ...(io.aiEngineOptions && typeof io.aiEngineOptions === 'object'
                   ? io.aiEngineOptions
                   : {})
@@ -1322,6 +1489,18 @@ export async function run(argv, io = {}) {
           insecureTls: insecure === true,
           fetchImpl: io.fetchImpl ?? io.fetch,
           env,
+          hints,
+          workers,
+          concurrency,
+          ...(typeof io.execFileImpl === 'function'
+            ? { execFileImpl: io.execFileImpl }
+            : {}),
+          ...(typeof io.httpRequestImpl === 'function'
+            ? { httpRequestImpl: io.httpRequestImpl }
+            : {}),
+          ...(typeof io.listKaliAdaptersImpl === 'function'
+            ? { listKaliAdaptersImpl: io.listKaliAdaptersImpl }
+            : {}),
           ...(env.REVENANT_AI_MAX_TOOLS !== undefined
             ? { maxToolCalls: env.REVENANT_AI_MAX_TOOLS }
             : {}),
@@ -1332,6 +1511,7 @@ export async function run(argv, io = {}) {
       }
     }
   } catch (error) {
+    prompts.close();
     stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
@@ -1340,7 +1520,7 @@ export async function run(argv, io = {}) {
   stdout.write('Dispatcher\n----------\n');
   stdout.write(`  engine=${engine}\n`);
   stdout.write(`  concurrency=${concurrency}\n`);
-  stdout.write(`  state=${statePath}\n`);
+  stdout.write('  state=(unsaved; you will be asked to save at the end)\n');
   if (
     (engine === 'ai' ||
       engine === 'deepseek' ||
@@ -1356,12 +1536,16 @@ export async function run(argv, io = {}) {
   stdout.write('\n');
 
   let result;
+  const workingStatePath = path.join(
+    os.tmpdir(),
+    `revenant-progress-${process.pid}-${randomUUID()}.json`
+  );
   try {
     result = await runDispatcher({
       target,
       plan: getStructuredPlan(),
       agent,
-      statePath,
+      statePath: workingStatePath,
       concurrency,
       engine,
       onEvent: (event) => {
@@ -1372,11 +1556,13 @@ export async function run(argv, io = {}) {
       }
     });
   } catch (error) {
+    await unlink(workingStatePath).catch(() => {});
+    prompts.close();
     stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
 
-  const { state, statePath: resolvedStatePath, success } = result;
+  const { state, success } = result;
   const counts = { completed: 0, failed: 0, blocked: 0 };
   for (const step of Object.values(state.steps)) {
     if (counts[step.status] !== undefined) {
@@ -1390,17 +1576,44 @@ export async function run(argv, io = {}) {
       `Findings: ${state.findings.length}.\n\n`
   );
   stdout.write(`${formatFindingsBySeverity(state.findings)}\n`);
-  if (Array.isArray(state.playbooks) && state.playbooks.length > 0) {
-    stdout.write(
-      `\nPlaybooks selected: ${state.playbooks.map((playbook) => playbook.id).join(', ')}\n`
-    );
+  if (state.graph && typeof state.graph === 'object' && !Array.isArray(state.graph)) {
+    stdout.write(`\n${formatGraphSummary(state.graph)}\n`);
   }
   stdout.write(sectionHeader('Plain-English results:'));
   stdout.write(`${formatPlainEnglishResults(state)}\n`);
-  stdout.write(`\nState saved to: ${resolvedStatePath}\n`);
+
+  const saveDecision = await prompts.ask(SAVE_RUN_PROMPT);
+  prompts.close();
+  let savedStatePath = null;
+  if (saveDecision === true) {
+    try {
+      savedStatePath = await saveRunStateFile(state, {
+        requestedPath: statePath,
+        explicit: statePathExplicit === true
+      });
+      stdout.write(`\nState saved to: ${savedStatePath}\n`);
+    } catch (error) {
+      await unlink(workingStatePath).catch(() => {});
+      stderr.write(
+        `Error: could not save state: ${
+          error instanceof Error ? error.message : String(error)
+        }\n`
+      );
+      return 1;
+    }
+  } else {
+    stdout.write('\nRun not saved. State discarded; no state file was written.\n');
+  }
+  await unlink(workingStatePath).catch(() => {});
+
   stdout.write('\nNext steps\n----------\n');
-  stdout.write('  - Review the findings above and confirm evidence in the saved state file.\n');
-  stdout.write('  - Remediate confirmed issues, then re-run with a fresh --state path.\n');
+  if (savedStatePath) {
+    stdout.write('  - Review the findings above and confirm evidence in the saved state file.\n');
+    stdout.write('  - Remediate confirmed issues, then re-run with a fresh --state path.\n');
+  } else {
+    stdout.write('  - Review the findings above; this run was not saved.\n');
+    stdout.write('  - Re-run and answer yes to the save prompt if you want a state file.\n');
+  }
 
   return success ? 0 : 1;
 }

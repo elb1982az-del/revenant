@@ -108,7 +108,6 @@ test('a hardcoded verified label without raw request/response is displayed as Un
     status: 'completed',
     findings: [fakeVerified],
     steps: {},
-    playbooks: [],
     verifications: []
   });
   assert.equal(html.includes('Verified 2/2'), false);
