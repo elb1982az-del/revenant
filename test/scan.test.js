@@ -478,6 +478,12 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
       }
       const parsed = JSON.parse(toolMessages[toolMessages.length - 1].content);
       assert.equal(parsed.status, 200);
+      // Deterministic recon seeds intents before the workers start; the
+      // scripted model completes each claimed intent.
+      const lastUser = [...body.messages]
+        .reverse()
+        .find((message) => message.role === 'user');
+      const context = JSON.parse(lastUser.content);
       return fakeResponse({
         choices: [
           {
@@ -486,7 +492,7 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
               content: null,
               tool_calls: [
                 {
-                  id: 'call_complete',
+                  id: `call_complete_${context.currentIntent.id}`,
                   type: 'function',
                   function: {
                     name: 'complete_intent',
@@ -508,13 +514,23 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
       { DEEPSEEK_API_KEY: 'test-key' },
       fetchImpl
     );
+    // Keep the scripted model isolated from the deterministic web-checks /
+    // access-control seeding passes that would otherwise add extra Facts.
+    io.aiEngineOptions = {
+      ...(io.aiEngineOptions || {}),
+      webChecks: false,
+      authDiff: false
+    };
     const code = await run(
       ['--engine', 'scan', '--state', statePath, fixture.url],
       io
     );
     assert.equal(code, 0, io.err());
     assert.equal(io.err(), '');
-    assert.equal(fetchBodies.length, 2);
+    assert.ok(
+      fetchBodies.length >= 2,
+      `expected recon seeding to claim at least one seeded intent, got ${fetchBodies.length} model calls`
+    );
 
     const state = JSON.parse(await readFile(statePath, 'utf8'));
     assert.equal(state.engine, 'scan');

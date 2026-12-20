@@ -191,6 +191,9 @@ test('CLI web engine also runs the autonomous AI graph loop and merges findings 
       { DEEPSEEK_API_KEY: 'test-key' },
       fetchImpl
     );
+    // Keep the scripted model isolated from the deterministic web-checks /
+    // access-control seeding passes that add extra verified Facts.
+    io.aiEngineOptions = { webChecks: false, authDiff: false };
     const code = await run(
       ['--engine', 'web', '--insecure', '--state', statePath, fixture.url],
       io

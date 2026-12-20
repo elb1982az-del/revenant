@@ -267,6 +267,9 @@ test('AI report agent runs the shared graph worker with strict verification agai
       apiKey: 'test-key-not-real',
       fetchImpl,
       workers: 1,
+      reconSeed: false,
+      webChecks: false,
+      authDiff: false,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });

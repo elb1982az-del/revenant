@@ -197,11 +197,18 @@ export function proofInResponse(proof, response) {
     return { matched, snippet: matched ? key : '', type };
   }
   if (type === 'body-regex') {
-    const source = String(descriptor.source ?? descriptor.pattern ?? '');
+    let source = String(descriptor.source ?? descriptor.pattern ?? '');
+    let flags = String(descriptor.flags ?? '');
+    // Support inline leading flag groups such as "(?is)" for readability.
+    const inline = source.match(/^\(\?([a-z]+)\)/i);
+    if (inline) {
+      flags += inline[1].toLowerCase();
+      source = source.slice(inline[0].length);
+    }
     if (source === '') return { matched: false, snippet: '', type };
     let re;
     try {
-      re = new RegExp(source, String(descriptor.flags ?? ''));
+      re = new RegExp(source, flags);
     } catch {
       return { matched: false, snippet: '', type };
     }
@@ -231,7 +238,7 @@ export function proofInResponse(proof, response) {
     let matched = false;
     for (const cookie of cookies) {
       for (const flag of flags) {
-        const re = new RegExp(`;\\s*${flag}(?:\\s*;|\\s*$)`, 'i');
+        const re = new RegExp(`;\\s*${flag}(?:\\s*=|\\s*;|\\s*$)`, 'i');
         if (!re.test(cookie)) {
           matched = true;
           missingOnAny.add(flag);

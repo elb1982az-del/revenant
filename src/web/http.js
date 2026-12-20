@@ -383,7 +383,15 @@ export async function safeRequest(url, options = {}) {
     const location = response.headers.location;
     if (REDIRECT_STATUSES.has(response.status) && location) {
       if (redirectsRemaining <= 0) {
-        throw new Error('Too many redirects.');
+        // Return the redirect response verbatim when no redirects may be
+        // followed (default rawRequest behaviour); callers inspecting 3xx
+        // Location headers rely on this.
+        return {
+          status: response.status,
+          headers: response.headers,
+          body: response.body,
+          url: currentUrl.href
+        };
       }
 
       let nextUrl;
@@ -582,7 +590,15 @@ export async function rawRequest(url, options = {}) {
     const location = response.headers.location;
     if (REDIRECT_STATUSES.has(response.status) && location) {
       if (redirectsRemaining <= 0) {
-        throw new Error('Too many redirects.');
+        // Return the redirect response verbatim when no redirects may be
+        // followed (default rawRequest behaviour); callers inspecting 3xx
+        // Location headers rely on this.
+        return {
+          status: response.status,
+          headers: response.headers,
+          body: response.body,
+          url: currentUrl.href
+        };
       }
 
       let nextUrl;

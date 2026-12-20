@@ -105,7 +105,7 @@ function factTitleUrlKey(fact) {
   return `${title}\u0000${url}`;
 }
 
-function normalizeBlockedRequest({ method, url, body } = {}) {
+function normalizeBlockedRequest({ method, url, body, payloadKey } = {}) {
   const normalizedMethod =
     typeof method === 'string' && method.trim() !== ''
       ? method.trim().toUpperCase()
@@ -114,12 +114,19 @@ function normalizeBlockedRequest({ method, url, body } = {}) {
   const normalizedBody =
     body === undefined || body === null ? '' : String(body);
   const bodyHash = createHash('sha256').update(normalizedBody).digest('hex');
+  // Callers may scope the block to a specific payload/proof (e.g. a request
+  // header pair) instead of the whole method+URL+body tuple. Without a
+  // payloadKey the key is exactly the legacy method+URL+bodyHash tuple.
+  const payloadSuffix =
+    typeof payloadKey === 'string' && payloadKey !== ''
+      ? `\n${payloadKey}`
+      : '';
   return {
     method: normalizedMethod,
     url: normalizedUrl,
     bodyHash,
     bodyLength: normalizedBody.length,
-    key: `${normalizedMethod}\n${normalizedUrl}\n${bodyHash}`
+    key: `${normalizedMethod}\n${normalizedUrl}\n${bodyHash}${payloadSuffix}`
   };
 }
 
@@ -329,8 +336,8 @@ export function createFactIntentGraph({
   };
   const blockedRequestFacts = new Map();
 
-  function blockRequest({ method, url, body, factId } = {}) {
-    const request = normalizeBlockedRequest({ method, url, body });
+  function blockRequest({ method, url, body, factId, payloadKey } = {}) {
+    const request = normalizeBlockedRequest({ method, url, body, payloadKey });
     if (request.url === '') return null;
     const existing = blockedRequestFacts.get(request.key);
     if (existing) return cloneValue(existing);
@@ -339,6 +346,9 @@ export function createFactIntentGraph({
       url: request.url,
       bodyHash: request.bodyHash,
       bodyLength: request.bodyLength,
+      ...(typeof payloadKey === 'string' && payloadKey !== ''
+        ? { payloadKey }
+        : {}),
       factId: typeof factId === 'string' ? factId : null,
       blockedAt: readNow()
     };
@@ -347,8 +357,8 @@ export function createFactIntentGraph({
     return cloneValue(entry);
   }
 
-  function isRequestBlocked({ method, url, body } = {}) {
-    const request = normalizeBlockedRequest({ method, url, body });
+  function isRequestBlocked({ method, url, body, payloadKey } = {}) {
+    const request = normalizeBlockedRequest({ method, url, body, payloadKey });
     if (request.url === '') return null;
     const entry = blockedRequestFacts.get(request.key);
     return entry ? entry.factId ?? true : null;
@@ -364,6 +374,7 @@ export function createFactIntentGraph({
         rawRequest.body === undefined || rawRequest.body === null
           ? ''
           : rawRequest.body,
+      payloadKey: rawRequest.payloadKey,
       factId: fact.id
     });
   }
