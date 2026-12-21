@@ -1,6 +1,6 @@
 {
   "name": "revenant",
-  "version": "3.1.0",
+  "version": "4.1.0",
   "description": "Authorized web application security assessment planner with an adaptive scan engine, verification loop, and plain-English results",
   "private": false,
   "type": "module",

@@ -814,6 +814,30 @@ export const KALI_ADAPTERS = {
         10
       );
     }
+  },
+
+  // ligolo-ng is a long-running tunneling tool for post-exploitation
+  // (lateral/exfil/c2). It is exposed as a first-class `ligolo` worker tool
+  // (start_proxy/stop_proxy/start_agent/stop_agent/status/command) rather than
+  // run twice by the generic Kali adapter runner, so this entry advertises its
+  // runtime availability and how to call it without producing tool findings.
+  'ligolo-ng': {
+    name: 'ligolo-ng',
+    binary: 'ligolo-ng',
+    description:
+      'Tunneling/pivoting (ligolo-ng proxy/agent): use the ligolo tool with action start_proxy, stop_proxy, start_agent, stop_agent, status, or command',
+    timeoutMs: 5000,
+    mode: 'managed',
+    async buildArgs(info) {
+      return {
+        skip: true,
+        reason:
+          'ligolo-ng is a long-running tunnel managed by the first-class ligolo worker tool (start_proxy/start_agent/status/command).'
+      };
+    },
+    parse() {
+      return [];
+    }
   }
 };
 
@@ -1006,6 +1030,18 @@ export async function runKaliAdapter(name, target, options = {}) {
       name,
       available: false,
       error: `Unknown Kali tool adapter: ${name}`,
+      findings: [],
+      output: ''
+    };
+  }
+  if (adapter.mode === 'managed') {
+    return {
+      name: adapter.name,
+      available: true,
+      skipped: true,
+      reason:
+        adapter.description ||
+        `${adapter.name} is managed by a first-class worker tool.`,
       findings: [],
       output: ''
     };

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { findingStrictlyVerified } from './strict-evidence.js';
+import { validateIntentStage } from './stage-chain.js';
 
 export const FACT_INTENT_GRAPH_SCHEMA = 'revenant.fact-intent-graph.v1';
 
@@ -415,6 +416,21 @@ export function createFactIntentGraph({
     return copy;
   }
 
+  /**
+   * Lightweight read-only view used by internal engine loops that ask many
+   * times per round. Unlike snapshot() it does not deep-clone facts or
+   * re-enrich intents; callers must not mutate the returned objects.
+   */
+  function peek() {
+    return {
+      facts: graph.facts,
+      intents: graph.intents,
+      hints: graph.hints,
+      workers: graph.workers,
+      blockedRequests: graph.blockedRequests
+    };
+  }
+
   function addIntent({
     title,
     direction,
@@ -424,13 +440,15 @@ export function createFactIntentGraph({
     createdBy,
     parentIntentId,
     parentFactId,
-    retryOf
+    retryOf,
+    stage
   } = {}) {
     const directionText =
       typeof direction === 'string' ? direction.trim() : '';
     if (directionText === '') {
       throw new Error('addIntent requires a non-empty direction.');
     }
+    const normalizedStage = validateIntentStage(stage);
     intentCounter += 1;
     const timestamp = readNow();
     const id = `${prefix}intent-${padId(intentCounter)}`;
@@ -447,6 +465,7 @@ export function createFactIntentGraph({
           : cloneValue(intentTarget),
       priority: normalizePriority(priority),
       rationale: typeof rationale === 'string' ? rationale : '',
+      ...(normalizedStage !== null ? { stage: normalizedStage } : {}),
       status: 'open',
       attempts: 1,
       closed: false,
@@ -500,7 +519,7 @@ export function createFactIntentGraph({
     return ranked.map((entry) => entry.enriched);
   }
 
-  function claimNextIntent(workerId) {
+  function claimNextIntent(workerId, { stage } = {}) {
     const worker =
       typeof workerId === 'string' && workerId.trim() !== ''
         ? workerId.trim()
@@ -508,7 +527,16 @@ export function createFactIntentGraph({
     if (worker === '') {
       return null;
     }
-    const ranked = rankOpenIntents();
+    const stageFilter =
+      typeof stage === 'string' && stage.trim() !== '' ? stage.trim() : null;
+    let ranked = rankOpenIntents();
+    if (stageFilter !== null) {
+      // Workers may only claim Intents whose stage matches the active stage.
+      // Untagged legacy Intents are treated as belonging to the active stage.
+      ranked = ranked.filter(
+        (intent) => intent.stage === undefined || intent.stage === null || intent.stage === stageFilter
+      );
+    }
     if (ranked.length === 0) {
       return null;
     }
@@ -723,6 +751,7 @@ export function createFactIntentGraph({
   return {
     schema: FACT_INTENT_GRAPH_SCHEMA,
     snapshot,
+    peek,
     addHint,
     addIntent,
     rankOpenIntents,

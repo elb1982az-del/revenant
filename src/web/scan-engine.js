@@ -1578,18 +1578,18 @@ export function createScanEngine({
           typeof context.target.url !== 'string' &&
           typeof context.target.origin !== 'string'));
     if (hostTarget) {
-      if (stepId === 'routes') {
+      if (stepId === 'routes' || stepId === 'recon') {
         return networkRoute(context);
       }
-      if (stepId === 'report') {
+      if (stepId === 'report' || stepId === 'proof') {
         return networkReport(context);
       }
       return fallback(context);
     }
-    if (stepId === 'routes') {
+    if (stepId === 'routes' || stepId === 'recon') {
       return discovery(context);
     }
-    if (stepId === 'report') {
+    if (stepId === 'report' || stepId === 'proof') {
       return report(context);
     }
     return fallback(context);

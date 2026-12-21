@@ -456,6 +456,7 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
       const toolMessages = body.messages.filter((message) => message.role === 'tool');
       if (toolMessages.length === 0) {
         return fakeResponse({
+          usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 },
           choices: [
             {
               message: {
@@ -485,6 +486,7 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
         .find((message) => message.role === 'user');
       const context = JSON.parse(lastUser.content);
       return fakeResponse({
+        usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 },
         choices: [
           {
             message: {
@@ -511,7 +513,7 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
 
     const io = ioWithInput(
       'y\n',
-      { DEEPSEEK_API_KEY: 'test-key' },
+      { DEEPSEEK_API_KEY: 'test-key', REVENANT_AI_TOKEN_BUDGET: '250' },
       fetchImpl
     );
     // Keep the scripted model isolated from the deterministic web-checks /
@@ -519,7 +521,8 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
     io.aiEngineOptions = {
       ...(io.aiEngineOptions || {}),
       webChecks: false,
-      authDiff: false
+      authDiff: false,
+      workers: 1
     };
     const code = await run(
       ['--engine', 'scan', '--state', statePath, fixture.url],
@@ -535,15 +538,15 @@ test('CLI scan engine also runs the autonomous AI graph loop and merges findings
     const state = JSON.parse(await readFile(statePath, 'utf8'));
     assert.equal(state.engine, 'scan');
     assert.equal(state.status, 'completed');
-    const routes = state.steps.routes;
+    const routes = state.steps.recon;
     assert.ok(routes.findings.length > 0);
     assert.ok(routes.findings.every((finding) => finding.synthetic === false));
-    const report = state.steps.report;
+    const proof = state.steps.proof;
     assert.ok(state.graph && typeof state.graph === 'object');
     assert.equal(state.graph.schema, 'revenant.fact-intent-graph.v1');
-    assert.ok(report.summary.includes('AI scan report summary.'));
+    assert.ok(proof.summary.includes('AI scan report summary.'));
     assert.ok(
-      report.findings.some(
+      proof.findings.some(
         (finding) => finding.category === 'exploit' && finding.verified === true
       )
     );
@@ -571,14 +574,14 @@ test('CLI accepts --engine scan without an API key and works against any http(s)
     assert.equal(state.schema, 'revenant.state.v1');
     assert.equal(state.engine, 'scan');
     assert.equal(state.status, 'completed');
-    assert.equal(Object.keys(state.steps).length, 8);
+    assert.equal(Object.keys(state.steps).length, 10);
     assert.ok(Object.values(state.steps).every((step) => step.status === 'completed'));
     assert.ok(
-      state.steps.routes.findings.every(
+      state.steps.recon.findings.every(
         (finding) => finding.synthetic === false && finding.source === 'scan'
       )
     );
-    const exploitFindings = state.steps.report.findings.filter(
+    const exploitFindings = state.steps.proof.findings.filter(
       (finding) => finding.category === 'exploit'
     );
     assert.ok(exploitFindings.length > 0);

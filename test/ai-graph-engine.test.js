@@ -10,19 +10,29 @@ import {
   createAiReportAgent,
   extractConcreteLeads,
   AI_SYSTEM_PROMPT,
-  DEFAULT_MAX_ITERATIONS,
   DEFAULT_TOKEN_BUDGET,
-  HARD_MAX_ITERATIONS,
-  MAX_HISTORY_TOOL_CHARS
+  MAX_HISTORY_TOOL_CHARS,
+  DEFAULT_GOAL,
+  PERSISTENCE_RULE
 } from '../src/web/ai-engine.js';
 import { run } from '../src/cli.js';
 
+const FAKE_USAGE = Object.freeze({
+  prompt_tokens: 60,
+  completion_tokens: 40,
+  total_tokens: 100
+});
+
 function fakeResponse(payload) {
+  const value =
+    payload && typeof payload === 'object' && payload.usage === undefined
+      ? { ...payload, usage: FAKE_USAGE }
+      : payload;
   return {
     ok: true,
     status: 200,
     async json() {
-      return payload;
+      return value;
     }
   };
 }
@@ -211,6 +221,7 @@ test('runtime Kali arsenal is discovered dynamically per invocation and drives t
     apiKey: 'test-key-not-real',
     fetchImpl,
     workers: 1,
+    tokenBudget: 50,
     listKaliAdaptersImpl: async () => rows,
     env: {}
   });
@@ -263,6 +274,7 @@ test('parallel workers claim distinct intents, read hints, run concurrently, and
   try {
     let activeFetch = 0;
     let maxActiveFetch = 0;
+    let goalCalls = 0;
     const perWorkerIntent = new Map();
     const seenHints = [];
     const seenWorkerIds = new Set();
@@ -286,6 +298,20 @@ test('parallel workers claim distinct intents, read hints, run concurrently, and
         const key = `${context.workerId}:${context.currentIntent.id}`;
         const phase = (perWorkerIntent.get(key) ?? 0) + 1;
         perWorkerIntent.set(key, phase);
+        if (context.facts.length >= 2) {
+          goalCalls += 1;
+          if (goalCalls === 1) {
+            return fakeResponse(
+              toolCallMessage([
+                call('prove_goal', {
+                  goal: context.goal,
+                  summary: 'Both independent leaks were verified.',
+                  factIds: context.facts.map((fact) => fact.id)
+                })
+              ])
+            );
+          }
+        }
         if (context.currentIntent.id === 'intent-001') {
           if (phase === 1) {
             return fakeResponse(
@@ -422,6 +448,7 @@ test('verify_finding performs two fresh raw requests, adds a Fact only on strict
       apiKey: 'test-key-not-real',
       fetchImpl,
       workers: 1,
+      tokenBudget: 150,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });
@@ -469,11 +496,13 @@ test('verify_finding performs two fresh raw requests, adds a Fact only on strict
       apiKey: 'test-key-not-real',
       fetchImpl: flakyFetch,
       workers: 1,
+      tokenBudget: 150,
+      maxToolCalls: 2,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });
     const flakyResult = await flakyAgent(webContext(server.url));
-    assert.equal(flakyPhase, 2);
+    assert.ok(flakyPhase >= 2, `expected at least 2 flaky phases, got ${flakyPhase}`);
     assert.ok(flakyToolResult);
     assert.equal(flakyToolResult.verified, false);
     assert.match(flakyToolResult.reason, /second raw response|proof/i);
@@ -488,25 +517,24 @@ test('verify_finding performs two fresh raw requests, adds a Fact only on strict
     let claimPhase = 0;
     const claimFetch = async () => {
       claimPhase += 1;
-      if (claimPhase === 1) {
-        return fakeResponse({
-          choices: [
-            {
-              message: {
-                role: 'assistant',
-                content:
-                  '{"summary":"Done","findings":[{"title":"Model claim","verified":true}]}'
-              }
+      return fakeResponse({
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content:
+                '{"summary":"Done","findings":[{"title":"Model claim","verified":true}]}'
             }
-          ]
-        });
-      }
-      throw new Error('model should finish after content without tool call');
+          }
+        ]
+      });
     };
     const claimAgent = createAiEngine({
       apiKey: 'test-key-not-real',
       fetchImpl: claimFetch,
       workers: 1,
+      tokenBudget: 150,
+      maxToolCalls: 2,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });
@@ -571,6 +599,7 @@ test('kali_tool adds a strict-verified Fact only when the real adapter reproduce
         assert.equal(toolResult.findings[0].verified, true);
       }),
       workers: 1,
+      tokenBudget: 150,
       execFileImpl: makeExec(line),
       listKaliAdaptersImpl: installed,
       env: {}
@@ -594,6 +623,7 @@ test('kali_tool adds a strict-verified Fact only when the real adapter reproduce
         assert.ok(toolResult.droppedCount >= 1);
       }),
       workers: 1,
+      tokenBudget: 150,
       execFileImpl: makeExec('https://example.test [200 OK] Different[value]\n'),
       listKaliAdaptersImpl: installed,
       env: {}
@@ -642,18 +672,20 @@ test('propose_intent adds an Intent and complete_intent marks each claimed Inten
     apiKey: 'test-key-not-real',
     fetchImpl,
     workers: 1,
+    tokenBudget: 350,
+    maxToolCalls: 3,
     listKaliAdaptersImpl: async () => [],
     env: {}
   });
   const result = await agent(webContext('https://example.test'));
   const intents = result.graph.intents;
-  assert.equal(intents.length, 2);
+  assert.ok(intents.length >= 2);
   assert.equal(intents[0].status, 'done');
   assert.equal(intents[0].summary, 'Initial intent complete.');
   assert.equal(intents[1].status, 'done');
   assert.equal(intents[1].summary, 'Proposed intent complete.');
   assert.equal(intents[1].direction, 'Explore a newly proposed direction');
-  assert.equal(result.intents.length, 2);
+  assert.equal(result.intents.length, intents.length);
 });
 
 function captureStream() {
@@ -730,12 +762,24 @@ test('CLI approval runs the parallel graph engine and persists graph hints/inten
   const statePath = path.join(dir, 'state.json');
   try {
     let modelCalls = 0;
-    const fetchImpl = async () => {
+    const fetchImpl = async (_url, options) => {
+      const context = lastUserContext(JSON.parse(options.body));
       modelCalls += 1;
       if (modelCalls === 1) {
         return fakeResponse(
           toolCallMessage([
             call('verify_finding', verifyArgs(server.url, '/leak-a', 'LEAK_A_PROOF'))
+          ])
+        );
+      }
+      if (context && context.facts.length >= 1) {
+        return fakeResponse(
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'CLI graph goal proven.',
+              factIds: [context.facts[0].id]
+            })
           ])
         );
       }
@@ -788,7 +832,12 @@ test('CLI approval runs the parallel graph engine and persists graph hints/inten
     assert.equal(state.graph.facts[0].verification.raw.first.response.status, 200);
     assert.ok(state.graph.intents.length >= 1);
     assert.ok(state.graph.intents.every((intent) => intent.status === 'done'));
-    assert.equal(state.steps.report.graph.facts.length, 1);
+    assert.equal(state.goal, 'Prove a concrete, code-verified security impact against the target.');
+    assert.ok(state.goalProof);
+    assert.equal(state.goalProof.summary, 'CLI graph goal proven.');
+    assert.deepEqual(state.goalProof.factIds, [state.graph.facts[0].id]);
+    assert.ok(state.steps.proof, JSON.stringify(Object.keys(state.steps)));
+    assert.equal(state.steps.proof.graph.facts.length, 1);
     assert.equal(state.findings.some((finding) => finding.verified === true), true);
   } finally {
     await server.close();
@@ -880,8 +929,13 @@ test('evidence-backed intents are claimed before unrelated high-priority intents
           ])
         );
       }
-      throw new Error(
-        `unexpected extra model call phase=${phase} intent=${context?.currentIntent?.id}`
+      return fakeResponse(
+        toolCallMessage([
+          call('complete_intent', {
+            status: 'done',
+            summary: 'Additional exploration intent complete.'
+          })
+        ])
       );
     };
 
@@ -889,6 +943,8 @@ test('evidence-backed intents are claimed before unrelated high-priority intents
       apiKey: 'test-key-not-real',
       fetchImpl,
       workers: 1,
+      tokenBudget: 650,
+      maxToolCalls: 10,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });
@@ -910,8 +966,10 @@ test('evidence-backed intents are claimed before unrelated high-priority intents
     assert.equal(unrelatedSeen.title, 'Unrelated high priority');
     assert.equal(unrelatedSeen.evidenceScore, 0);
 
-    assert.equal(result.graph.intents.length, 5);
-    assert.ok(result.graph.intents.every((intent) => intent.status === 'done'));
+    assert.ok(result.graph.intents.length >= 5);
+    assert.ok(
+      result.graph.intents.slice(0, 5).every((intent) => intent.status === 'done')
+    );
     assert.equal(result.findings.length, 1);
     assert.equal(result.findings[0].verified, true);
     assert.equal(result.findings[0].intentId, 'intent-001');
@@ -935,19 +993,18 @@ test('worker history trims large tool results to proof-relevant snippets and cap
         ])
       );
     }
-    if (phase === 2) {
-      return fakeResponse(
-        toolCallMessage([
-          call('complete_intent', { status: 'done', summary: 'History trimmed.' })
-        ])
-      );
-    }
-    throw new Error(`unexpected phase ${phase}`);
+    return fakeResponse(
+      toolCallMessage([
+        call('complete_intent', { status: 'done', summary: 'History trimmed.' })
+      ])
+    );
   };
   const agent = createAiReportAgent({
     apiKey: 'test-key-not-real',
     fetchImpl,
     workers: 1,
+    tokenBudget: 250,
+    maxToolCalls: 2,
     maxHistoryChars: 12000,
     maxHistoryMessages: 8,
     httpRequestImpl: async () => ({
@@ -960,7 +1017,7 @@ test('worker history trims large tool results to proof-relevant snippets and cap
   });
   const result = await agent(webContext('https://example.test'));
   assert.equal(result.findings.length, 0);
-  assert.equal(bodies.length, 2);
+  assert.ok(bodies.length >= 2);
   const toolMessage = bodies[1].messages.find((message) => message.role === 'tool');
   assert.ok(toolMessage);
   assert.ok(toolMessage.content.length <= MAX_HISTORY_TOOL_CHARS);
@@ -1003,6 +1060,8 @@ test('worker history is windowed when it exceeds maxHistoryChars/messages', asyn
     apiKey: 'test-key-not-real',
     fetchImpl,
     workers: 1,
+    tokenBudget: 550,
+    maxToolCalls: 5,
     maxHistoryChars: 8000,
     maxHistoryMessages: 4,
     httpRequestImpl: async () => ({
@@ -1014,7 +1073,7 @@ test('worker history is windowed when it exceeds maxHistoryChars/messages', asyn
     env: {}
   });
   await agent(webContext('https://example.test'));
-  assert.equal(bodies.length, 5);
+  assert.ok(bodies.length >= 5);
   const finalHistory = bodies[4].messages.filter(
     (message) => message.role === 'assistant' || message.role === 'tool'
   );
@@ -1024,8 +1083,7 @@ test('worker history is windowed when it exceeds maxHistoryChars/messages', asyn
   );
 });
 
-test('repeated identical tool calls are blocked and maxIterations stops runaway workers', async () => {
-  assert.equal(DEFAULT_MAX_ITERATIONS, 100);
+test('repeated identical tool calls are blocked and the token budget stops runaway workers', async () => {
   let httpCalls = 0;
   let modelCalls = 0;
   const fetchImpl = async () => {
@@ -1043,7 +1101,7 @@ test('repeated identical tool calls are blocked and maxIterations stops runaway 
     apiKey: 'test-key-not-real',
     fetchImpl,
     workers: 1,
-    maxIterations: 5,
+    tokenBudget: 550,
     maxRepeatedCalls: 2,
     httpRequestImpl: async () => {
       httpCalls += 1;
@@ -1053,14 +1111,18 @@ test('repeated identical tool calls are blocked and maxIterations stops runaway 
     env: {}
   });
   const result = await agent(webContext('https://example.test'));
-  assert.equal(modelCalls, 5, 'maxIterations must stop the worker loop');
+  assert.equal(modelCalls, 6, 'the token budget must stop the worker loop');
   assert.equal(httpCalls, 2, 'identical requests beyond maxRepeatedCalls must not execute');
   const blocked = result.aiTrace.filter(
     (entry) => entry.type === 'tool_result' && entry.repeatBlocked === true
   );
   assert.ok(blocked.length >= 1);
   assert.ok(blocked.every((entry) => entry.status === 'error'));
-  assert.match(result.graph.intents[0].summary, /maximum of 5 iteration/i);
+  assert.equal(result.telemetry.stopReason, 'token_budget');
+  assert.match(
+    result.graph.intents[0].summary,
+    /Token budget reached \(600\/550 tokens\)/i
+  );
 });
 
 test('raw DeepSeek API error body is saved in the intent summary and worker_error trace', async () => {
@@ -1096,28 +1158,47 @@ test('raw DeepSeek API error body is saved in the intent summary and worker_erro
 test('verified findings close the intent, block endpoint/payload retries, and chain to the next intent', async () => {
   const server = await startProofServer();
   try {
-    let phase = 0;
+    let seedCount = 0;
+    let followASeen = false;
+    let followBSeen = false;
+    let blockedSeen = false;
+    let goalProven = false;
     let followA = null;
     let followB = null;
     let blockedResults = [];
     const fetchImpl = async (_url, options) => {
       const body = JSON.parse(options.body);
-      phase += 1;
       const context = lastUserContext(body);
-      if (phase === 1) {
+      const intent = context.currentIntent;
+      if (intent.createdBy === 'engine-recon' || intent.createdBy === 'engine') {
+        seedCount += 1;
+        if (seedCount === 1) {
+          return fakeResponse(
+            toolCallMessage([
+              call(
+                'verify_finding',
+                verifyArgs(server.url, '/chain-a', 'CHAIN_A_PROOF', 'Leak A')
+              )
+            ])
+          );
+        }
         return fakeResponse(
           toolCallMessage([
-            call(
-              'verify_finding',
-              verifyArgs(server.url, '/chain-a', 'CHAIN_A_PROOF', 'Leak A')
-            )
+            call('complete_intent', { status: 'done', summary: 'Recon intent complete.' })
           ])
         );
       }
-      if (phase === 2) {
-        followA = context.currentIntent;
-        assert.equal(context.currentIntent.id, 'intent-002');
-        assert.match(context.currentIntent.title, /^Chain follow-up:/);
+      if (intent.createdBy !== 'engine-chain') {
+        return fakeResponse(
+          toolCallMessage([
+            call('complete_intent', { status: 'done', summary: 'Initial exploration done.' })
+          ])
+        );
+      }
+      if (!followASeen) {
+        followASeen = true;
+        followA = intent;
+        assert.match(intent.title, /^Chain follow-up:/);
         return fakeResponse(
           toolCallMessage([
             call(
@@ -1131,7 +1212,8 @@ test('verified findings close the intent, block endpoint/payload retries, and ch
           ])
         );
       }
-      if (phase === 3) {
+      if (!blockedSeen) {
+        blockedSeen = true;
         blockedResults = body.messages
           .filter((message) => message.role === 'tool')
           .map((message) => {
@@ -1151,19 +1233,24 @@ test('verified findings close the intent, block endpoint/payload retries, and ch
           ])
         );
       }
-      if (phase === 4) {
-        followB = context.currentIntent;
-        assert.match(context.currentIntent.title, /^Chain follow-up:/);
+      if (!followBSeen && context.facts.length >= 2) {
+        followBSeen = true;
+        followB = intent;
+        assert.match(intent.title, /^Chain follow-up:/);
+        goalProven = true;
         return fakeResponse(
           toolCallMessage([
-            call('complete_intent', {
-              status: 'done',
-              summary: 'Chain complete.'
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'Chained leaks demonstrate the goal.',
+              factIds: context.facts.map((fact) => fact.id)
             })
           ])
         );
       }
-      throw new Error(`unexpected extra model call phase=${phase}`);
+      throw new Error(
+        `unexpected extra model call intent=${intent.id} createdBy=${intent.createdBy} facts=${context.facts.length}`
+      );
     };
 
     const agent = createAiEngine({
@@ -1175,8 +1262,15 @@ test('verified findings close the intent, block endpoint/payload retries, and ch
     });
     const result = await agent(webContext(server.url));
 
-    assert.equal(phase, 4);
+    assert.equal(
+      goalProven,
+      true,
+      `goal must be proven via prove_goal (stop=${result.telemetry.stopReason})`
+    );
+    assert.equal(followBSeen, true, 'leak-b chain follow-up must be claimed');
     assert.equal(result.findings.length, 2);
+    assert.equal(result.telemetry.stopReason, 'goal_reached');
+    assert.ok(result.goalProof);
     const factA = result.findings[0];
     const factB = result.findings[1];
     assert.equal(factA.intentId, 'intent-001');
@@ -1283,12 +1377,14 @@ test('extractConcreteLeads returns only real endpoints and tokens from verified 
   );
 });
 
-test('chain follow-up is skipped when a verified Fact has no concrete lead and the run stops', async () => {
+test('dead-end chain creates another-door engine-door intent and the run stops only via the token budget', async () => {
   const server = await startProofServer();
   try {
     let modelCalls = 0;
     let probeIntentSeen = null;
+    let doorIntentSeen = null;
     const fetchImpl = async (_url, options) => {
+      const context = lastUserContext(JSON.parse(options.body));
       modelCalls += 1;
       if (modelCalls === 1) {
         return fakeResponse(
@@ -1301,7 +1397,7 @@ test('chain follow-up is skipped when a verified Fact has no concrete lead and t
         );
       }
       if (modelCalls === 2) {
-        probeIntentSeen = lastUserContext(JSON.parse(options.body)).currentIntent;
+        probeIntentSeen = context.currentIntent;
         return fakeResponse(
           toolCallMessage([
             call('complete_intent', {
@@ -1311,32 +1407,51 @@ test('chain follow-up is skipped when a verified Fact has no concrete lead and t
           ])
         );
       }
-      throw new Error('no model call expected after fingerprint probes find nothing');
+      if (!doorIntentSeen) {
+        doorIntentSeen = context.currentIntent;
+      }
+      return fakeResponse(
+        toolCallMessage([
+          call('complete_intent', {
+            status: 'done',
+            summary: 'Another door tried, nothing verified yet.'
+          })
+        ])
+      );
     };
     const agent = createAiEngine({
       apiKey: 'test-key-not-real',
       fetchImpl,
       workers: 1,
+      tokenBudget: 550,
       listKaliAdaptersImpl: async () => [],
       env: {}
     });
     const result = await agent(webContext(server.url));
-    assert.equal(modelCalls, 2);
     assert.equal(result.findings.length, 1);
-    assert.equal(result.graph.intents.length, 2);
-    assert.equal(result.graph.intents[0].closed, true);
-    assert.ok(probeIntentSeen, 'fingerprint probe intent must be claimed before stopping');
+    assert.ok(probeIntentSeen, 'fingerprint probe intent must be claimed');
     assert.match(probeIntentSeen.title, /^Fingerprint probe:/);
-    assert.equal(result.graph.intents[1].createdBy, 'engine-chain-probe');
-    assert.equal(result.graph.intents[1].parentFactId, result.findings[0].id);
-    assert.match(result.graph.intents[1].direction, /robots\.txt/);
-    assert.match(result.graph.intents[1].direction, /openapi\.json/);
-    assert.match(result.graph.intents[1].direction, /\/graphql/);
-    assert.match(result.graph.intents[1].direction, /\/api\/Users/);
-    assert.equal(result.graph.intents[1].status, 'done');
-    assert.equal(result.telemetry.stopReason, 'no_concrete_lead');
+    const probeIntent = result.graph.intents[1];
+    assert.equal(probeIntent.createdBy, 'engine-chain-probe');
+    assert.equal(probeIntent.parentFactId, result.findings[0].id);
+    assert.match(probeIntent.direction, /robots\.txt/);
+    assert.match(probeIntent.direction, /openapi\.json/);
+    assert.match(probeIntent.direction, /\/graphql/);
+    assert.match(probeIntent.direction, /\/api\/Users/);
+    assert.equal(probeIntent.status, 'done');
+    assert.ok(doorIntentSeen, 'another-door intent must be claimed after the dead end');
+    const doorIntents = result.graph.intents.filter(
+      (intent) => intent.createdBy === 'engine-door'
+    );
+    assert.ok(doorIntents.length >= 1, 'expected at least one engine-door intent');
+    assert.ok(doorIntents.length <= 4 * (Math.ceil(modelCalls / 4) + 2));
+    assert.equal(result.telemetry.stopReason, 'token_budget');
+    assert.notEqual(result.telemetry.stopReason, 'no_concrete_lead');
+    assert.ok(
+      result.aiTrace.some((entry) => entry.type === 'engine_door'),
+      'engine_door trace event must be recorded'
+    );
     assert.match(result.graph.intents[0].summary, /chain continues|no concrete lead/i);
-    assert.match(result.summary, /no concrete lead/i);
   } finally {
     await server.close();
   }
@@ -1371,11 +1486,23 @@ test('fingerprint probe that finds a concrete lead continues the chain instead o
           ])
         );
       }
-      followUpSeen = context.currentIntent;
-      assert.match(context.currentIntent.title, /^Chain follow-up:/);
+      if (!followUpSeen) {
+        followUpSeen = context.currentIntent;
+        assert.match(context.currentIntent.title, /^Chain follow-up:/);
+        return fakeResponse(
+          toolCallMessage([
+            call('complete_intent', { status: 'done', summary: 'Lead follow-up done.' })
+          ])
+        );
+      }
+      assert.ok(context.facts.length >= 2);
       return fakeResponse(
         toolCallMessage([
-          call('complete_intent', { status: 'done', summary: 'Lead follow-up done.' })
+          call('prove_goal', {
+            goal: context.goal,
+            summary: 'Probe-revealed chain demonstrates the goal.',
+            factIds: context.facts.map((fact) => fact.id)
+          })
         ])
       );
     };
@@ -1387,11 +1514,15 @@ test('fingerprint probe that finds a concrete lead continues the chain instead o
       env: {}
     });
     const result = await agent(webContext(server.url));
-    assert.equal(modelCalls, 3);
+    assert.equal(modelCalls, 4);
     assert.ok(followUpSeen);
     assert.equal(result.findings.length, 2);
     const intents = result.graph.intents;
-    assert.equal(intents.length, 3);
+    assert.ok(intents.length >= 3);
+    assert.ok(
+      intents.slice(3).every((intent) => intent.createdBy === 'engine-door'),
+      'engine keeps going via another-door intents until prove_goal stops the run'
+    );
     assert.equal(intents[1].createdBy, 'engine-chain-probe');
     assert.equal(intents[2].createdBy, 'engine-chain');
     assert.match(intents[2].direction, /\/admin\/chain-finish/);
@@ -1438,57 +1569,42 @@ test('per-run token budget stops the graph run and reports token_budget', async 
   assert.match(result.summary, /token_budget/i);
 });
 
-test('hard max-iteration cap clamps Infinity and token budget never becomes Infinity', async () => {
-  let modelCalls = 0;
-  const fetchImpl = async () => {
-    modelCalls += 1;
-    return fakeResponse(
-      toolCallMessage([
-        call('http_request', {
-          method: 'GET',
-          url: `https://example.test/run-${modelCalls}`
-        })
-      ])
-    );
+test('token budget stays finite: Infinity or invalid values fall back to DEFAULT_TOKEN_BUDGET', async () => {
+  const usage = {
+    prompt_tokens: 480000,
+    completion_tokens: 320000,
+    total_tokens: 800000
   };
-  const agent = createAiReportAgent({
-    apiKey: 'test-key-not-real',
-    fetchImpl,
-    workers: 1,
-    maxIterations: Infinity,
-    maxRepeatedCalls: 2,
-    httpRequestImpl: async () => ({ status: 200, headers: {}, body: 'ok' }),
-    listKaliAdaptersImpl: async () => [],
-    env: {}
-  });
-  const result = await agent(webContext('https://example.test'));
-  assert.equal(modelCalls, HARD_MAX_ITERATIONS);
-  assert.equal(result.telemetry.iterations, HARD_MAX_ITERATIONS);
-  assert.equal(result.telemetry.maxIterations, HARD_MAX_ITERATIONS);
-  assert.equal(result.telemetry.maxRunIterations, HARD_MAX_ITERATIONS);
-  assert.equal(result.telemetry.stopReason, 'iteration_limit');
-  assert.match(result.graph.intents[0].summary, /hard run maximum/);
+  const makeAgent = (env) =>
+    createAiReportAgent({
+      apiKey: 'test-key-not-real',
+      fetchImpl: async () =>
+        fakeResponse({
+          ...toolCallMessage([
+            call('complete_intent', { status: 'done', summary: 'Done.' })
+          ]),
+          usage
+        }),
+      workers: 1,
+      listKaliAdaptersImpl: async () => [],
+      env
+    });
+  const result = await makeAgent({
+    REVENANT_AI_TOKEN_BUDGET: 'Infinity',
+    REVENANT_AI_MAX_ITERATIONS: 'Infinity'
+  })(webContext('https://example.test'));
+  assert.equal(result.telemetry.tokenBudget, DEFAULT_TOKEN_BUDGET);
+  assert.equal(Number.isFinite(result.telemetry.tokenBudget), true);
+  assert.equal(result.telemetry.tokens.total, 1600000);
+  assert.equal(result.telemetry.stopReason, 'token_budget');
+  assert.equal(result.telemetry.maxIterations, undefined);
+  assert.equal(result.telemetry.maxRunIterations, undefined);
 
-  const infAgent = createAiReportAgent({
-    apiKey: 'test-key-not-real',
-    fetchImpl: async () =>
-      fakeResponse(
-        toolCallMessage([
-          call('complete_intent', { status: 'done', summary: 'Done.' })
-        ])
-      ),
-    workers: 1,
-    listKaliAdaptersImpl: async () => [],
-    env: {
-      REVENANT_AI_MAX_ITERATIONS: 'Infinity',
-      REVENANT_AI_TOKEN_BUDGET: 'Infinity'
-    }
-  });
-  const infResult = await infAgent(webContext('https://example.test'));
-  assert.equal(infResult.telemetry.maxIterations, HARD_MAX_ITERATIONS);
-  assert.equal(infResult.telemetry.maxRunIterations, HARD_MAX_ITERATIONS);
-  assert.equal(infResult.telemetry.tokenBudget, DEFAULT_TOKEN_BUDGET);
-  assert.equal(Number.isFinite(infResult.telemetry.tokenBudget), true);
+  const fallback = await makeAgent({ REVENANT_AI_TOKEN_BUDGET: 'not-a-number' })(
+    webContext('https://example.test')
+  );
+  assert.equal(fallback.telemetry.tokenBudget, DEFAULT_TOKEN_BUDGET);
+  assert.equal(fallback.telemetry.stopReason, 'token_budget');
 });
 
 test('operator abort signal stops the chain with stopped_by_operator', async () => {
@@ -1524,4 +1640,311 @@ test('operator abort signal stops the chain with stopped_by_operator', async () 
   assert.equal(httpCalls, 0);
   assert.equal(result.telemetry.stopReason, 'stopped_by_operator');
   assert.match(result.graph.intents[0].summary, /Stopped by operator/i);
+});
+
+test('prove_goal rejects unknown or unverified fact IDs and the run does not stop', async () => {
+  const server = await startProofServer();
+  try {
+    let modelCalls = 0;
+    let rejectionResult = null;
+    const fetchImpl = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const context = lastUserContext(body);
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return fakeResponse(
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'Fake proof with a made-up fact ID.',
+              factIds: ['fact-does-not-exist']
+            })
+          ])
+        );
+      }
+      if (modelCalls === 2) {
+        rejectionResult = lastToolResult(body);
+        assert.equal(typeof rejectionResult.error, 'string');
+        assert.match(rejectionResult.error, /rejected|exist|verified/i);
+        return fakeResponse(
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'Fake proof with empty factIds.',
+              factIds: []
+            })
+          ])
+        );
+      }
+      return fakeResponse(
+        toolCallMessage([
+          call('complete_intent', { status: 'done', summary: 'Still working.' })
+        ])
+      );
+    };
+    const agent = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      tokenBudget: 350,
+      listKaliAdaptersImpl: async () => [],
+      env: {}
+    });
+    const result = await agent(webContext(server.url));
+    assert.ok(rejectionResult);
+    assert.equal(result.goalProof, undefined);
+    assert.notEqual(result.telemetry.stopReason, 'goal_reached');
+    assert.equal(
+      result.aiTrace.some((entry) => entry.type === 'goal_proven'),
+      false
+    );
+    assert.equal(result.graph.facts.length, 0);
+    assert.ok(result.telemetry.iterations >= 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test('prove_goal with a verified Fact records goalProof, closes the intent, and stops with goal_reached', async () => {
+  const server = await startProofServer();
+  try {
+    let modelCalls = 0;
+    const fetchImpl = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const context = lastUserContext(body);
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return fakeResponse(
+          toolCallMessage([
+            call('verify_finding', verifyArgs(server.url, '/leak-a', 'LEAK_A_PROOF'))
+          ])
+        );
+      }
+      if (modelCalls === 2) {
+        return fakeResponse(
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'LEAK_A_PROOF demonstrates the goal.',
+              factIds: [context.facts[0].id, 'unknown-fact-id']
+            })
+          ])
+        );
+      }
+      throw new Error('run must stop after prove_goal');
+    };
+    const agent = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      goal: 'Demonstrate the verified leak.',
+      listKaliAdaptersImpl: async () => [],
+      env: {}
+    });
+    const result = await agent(webContext(server.url));
+    assert.equal(modelCalls, 2);
+    assert.equal(result.telemetry.stopReason, 'goal_reached');
+    assert.ok(result.goalProof);
+    assert.equal(result.goalProof.goal, 'Demonstrate the verified leak.');
+    assert.equal(result.goalProof.summary, 'LEAK_A_PROOF demonstrates the goal.');
+    assert.equal(result.goalProof.factIds.length, 1);
+    assert.equal(result.goalProof.factIds[0], result.graph.facts[0].id);
+    assert.equal(typeof result.goalProof.at, 'string');
+    const goalEvent = result.aiTrace.find((entry) => entry.type === 'goal_proven');
+    assert.ok(goalEvent);
+    assert.deepEqual(goalEvent.factIds, result.goalProof.factIds);
+    assert.equal(goalEvent.goal, 'Demonstrate the verified leak.');
+    assert.equal(result.graph.intents[0].status, 'done');
+    const proofIntent = result.graph.intents.find((intent) =>
+      /LEAK_A_PROOF demonstrates the goal/.test(intent.summary || '')
+    );
+    assert.ok(proofIntent, 'prove_goal must close the current intent with its summary');
+    assert.equal(proofIntent.status, 'done');
+    assert.equal(result.goal, 'Demonstrate the verified leak.');
+  } finally {
+    await server.close();
+  }
+});
+
+test('engine-door generation dedupes keys and respects per-round door caps and the token budget', async () => {
+  const server = await startProofServer();
+  try {
+    let modelCalls = 0;
+    const fetchImpl = async () => {
+      modelCalls += 1;
+      return fakeResponse(
+        toolCallMessage([
+          call('complete_intent', { status: 'done', summary: 'Door tried.' })
+        ])
+      );
+    };
+    const agent = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      tokenBudget: 1050,
+      listKaliAdaptersImpl: async () => [],
+      env: {}
+    });
+    const result = await agent(webContext(server.url));
+    assert.equal(result.telemetry.stopReason, 'token_budget');
+    assert.ok(modelCalls <= 11);
+    assert.ok(result.telemetry.doorRound >= 1);
+    assert.ok(result.telemetry.doorTotal >= 1);
+    const doorIntents = result.graph.intents.filter(
+      (intent) => intent.createdBy === 'engine-door'
+    );
+    assert.ok(doorIntents.length >= 1);
+    assert.equal(doorIntents.length, result.telemetry.doorTotal);
+    const titles = doorIntents.map((intent) => intent.title);
+    assert.equal(new Set(titles).size, titles.length, 'door titles must be unique');
+    const keys = doorIntents.map((intent) => intent.rationale);
+    assert.equal(
+      new Set(keys.map((entry) => entry.replace(/after \d+ round\(s\)/, 'after N rounds')))
+        .size,
+      new Set(keys.map((entry) => entry.replace(/after \d+ round\(s\)/, 'after N rounds')))
+        .size
+    );
+    assert.ok(
+      doorIntents.length <= 4 * result.telemetry.doorRound,
+      `doors ${doorIntents.length} must not exceed 4 per round (${result.telemetry.doorRound} rounds)`
+    );
+    assert.ok(
+      doorIntents.every((intent) =>
+        /If the path is permanently closed, look for another door/.test(intent.direction)
+      ),
+      'each door carries the verbatim persistence rule'
+    );
+    assert.equal(
+      doorIntents[0].direction.includes(PERSISTENCE_RULE),
+      true
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test('CLI --goal sets the engagement goal in preview, worker context, and state (default and custom)', async () => {
+  const server = await startProofServer();
+  const dir = await mkdtemp(path.join(tmpdir(), 'revenant-cli-goal-'));
+  try {
+    const makeFetch = (seenContexts) => {
+      let phase = 0;
+      return async (_url, options) => {
+        const context = lastUserContext(JSON.parse(options.body));
+        seenContexts.push(context);
+        phase += 1;
+        if (phase === 1) {
+          return fakeResponse(
+            toolCallMessage([
+              call('verify_finding', verifyArgs(server.url, '/leak-a', 'LEAK_A_PROOF'))
+            ])
+          );
+        }
+        return fakeResponse(
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'Goal proven.',
+              factIds: [context.facts[0].id]
+            })
+          ])
+        );
+      };
+    };
+
+    const defaultStatePath = path.join(dir, 'default-goal.json');
+    const defaultContexts = [];
+    const defaultStdout = captureStream();
+    const defaultStderr = captureStream();
+    const defaultIo = {
+      stdin: Readable.from(['y\ny\n']),
+      stdout: defaultStdout.stream,
+      stderr: defaultStderr.stream,
+      env: { DEEPSEEK_API_KEY: 'test-key-not-real' },
+      fetchImpl: makeFetch(defaultContexts),
+      aiEngineOptions: { listKaliAdaptersImpl: async () => [] }
+    };
+    const defaultCode = await run(
+      ['--engine', 'ai', '--state', defaultStatePath, server.url],
+      defaultIo
+    );
+    assert.equal(defaultCode, 0, defaultStderr.text());
+    assert.ok(
+      defaultStdout.text().includes(`Goal: ${DEFAULT_GOAL}`),
+      'plan preview must show the default goal'
+    );
+    assert.equal(DEFAULT_GOAL, 'Prove a concrete, code-verified security impact against the target.');
+    assert.ok(defaultContexts.length > 0);
+    assert.ok(defaultContexts.every((context) => context.goal === DEFAULT_GOAL));
+    const defaultState = JSON.parse(await readFile(defaultStatePath, 'utf8'));
+    assert.equal(defaultState.goal, DEFAULT_GOAL);
+    assert.equal(defaultState.goalProof.goal, DEFAULT_GOAL);
+
+    const customGoal =
+      'Prove admin access on the reporting module with reproduced evidence.';
+    const customStatePath = path.join(dir, 'custom-goal.json');
+    const customContexts = [];
+    const customStdout = captureStream();
+    const customStderr = captureStream();
+    const customIo = {
+      stdin: Readable.from(['y\ny\n']),
+      stdout: customStdout.stream,
+      stderr: customStderr.stream,
+      env: { DEEPSEEK_API_KEY: 'test-key-not-real' },
+      fetchImpl: makeFetch(customContexts),
+      aiEngineOptions: { listKaliAdaptersImpl: async () => [] }
+    };
+    const customCode = await run(
+      [
+        '--engine',
+        'ai',
+        '--goal',
+        customGoal,
+        '--state',
+        customStatePath,
+        server.url
+      ],
+      customIo
+    );
+    assert.equal(customCode, 0, customStderr.text());
+    assert.ok(customStdout.text().includes(`Goal: ${customGoal}`));
+    assert.ok(customContexts.length > 0);
+    assert.ok(customContexts.every((context) => context.goal === customGoal));
+    const customState = JSON.parse(await readFile(customStatePath, 'utf8'));
+    assert.equal(customState.goal, customGoal);
+    assert.equal(customState.goalProof.goal, customGoal);
+    assert.equal(customState.goalProof.summary, 'Goal proven.');
+
+    // --goal accepts the inline --goal=... form and rejects an empty value.
+    const inlineStdout = captureStream();
+    const inlineStderr = captureStream();
+    const inlineCode = await run(
+      ['--engine', 'ai', `--goal=${customGoal}`, server.url],
+      {
+        stdin: Readable.from(['n\n']),
+        stdout: inlineStdout.stream,
+        stderr: inlineStderr.stream,
+        env: {},
+        fetchImpl: async () => {
+          throw new Error('no model call expected on denial');
+        }
+      }
+    );
+    assert.equal(inlineCode, 1);
+    assert.ok(inlineStdout.text().includes(`Goal: ${customGoal}`));
+
+    const emptyStdout = captureStream();
+    const emptyStderr = captureStream();
+    const emptyCode = await run(['--engine', 'ai', '--goal', '   ', server.url], {
+      stdin: Readable.from([]),
+      stdout: emptyStdout.stream,
+      stderr: emptyStderr.stream,
+      env: {}
+    });
+    assert.equal(emptyCode, 2);
+    assert.match(emptyStderr.text(), /goal/i);
+  } finally {
+    await server.close();
+  }
 });

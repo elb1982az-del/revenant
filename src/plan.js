@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 
-export const VERSION = '3.1.0';
+export const VERSION = '4.1.0';
 
 export const BANNER =
   'Revenant — Authorized Web Application Security Assessment Planner\n' +
@@ -192,69 +192,86 @@ export function validateTarget(input) {
   throw new TargetError(`Invalid target: ${raw}`);
 }
 
-// Canonical stage definitions. The title and description pairs concatenate to
-// the exact plain-English lines used by the Milestone 0 plan preview.
+// Canonical ten-stage kill chain. The title and description pairs concatenate
+// to the exact plain-English lines used by the plan preview. Each stage
+// depends on the immediately preceding stage (linear chain, never skipped):
+// recon -> auth -> exploit -> authz -> proof -> persistence -> privesc ->
+// lateral -> exfil -> c2.
 const STAGE_DEFINITIONS = [
   {
-    id: 'scope',
-    title: 'Scope and authorization confirmation',
+    id: 'recon',
+    title: 'Recon — attack surface',
     description:
-      'verify written authorization, define the in-scope hosts and paths, and confirm testing windows and exclusions before any future action.',
+      'find the surface: map endpoints, APIs, and login entry points before any exploitation.',
     dependsOn: []
   },
   {
-    id: 'baseline',
-    title: 'Baseline and technology review',
-    description:
-      'document the observed application entry points and compare stated technologies against the agreed scope.',
-    dependsOn: ['scope']
-  },
-  {
-    id: 'routes',
-    title: 'Route and asset inventory',
-    description:
-      'map in-scope pages, routes, and referenced assets into a review checklist.',
-    dependsOn: ['baseline']
-  },
-  {
-    id: 'transport',
-    title: 'Transport and browser security review',
-    description:
-      'examine HTTPS usage, security headers, cookie flags, and browser-facing protections.',
-    dependsOn: ['baseline']
-  },
-  {
     id: 'auth',
-    title: 'Authentication and session review',
+    title: 'Auth — get in',
     description:
-      'review login flows, session management, logout behavior, and credential handling requirements.',
-    dependsOn: ['baseline']
+      'get in: bypass login, attack JWT/session weaknesses, and test default or weak credentials.',
+    dependsOn: ['recon']
   },
   {
-    id: 'authz',
-    title: 'Authorization boundary review',
+    id: 'exploit',
+    title: 'Exploitation — prove impact',
     description:
-      'plan checks for role and permission separation and for access to objects outside the intended context.',
+      'actually exploit what was found (SQLi, XSS, RCE, SSTI, command injection, file upload, path traversal) to prove real impact and get further access.',
     dependsOn: ['auth']
   },
   {
-    id: 'input',
-    title: 'Input handling review',
+    id: 'authz',
+    title: 'Authz escalation — reach higher privilege',
     description:
-      'plan checks for validation, encoding, and safe handling of untrusted input across request and response surfaces.',
-    dependsOn: ['routes']
+      'use exploit results to reach higher privilege through IDOR, admin endpoints, and role escalation.',
+    dependsOn: ['exploit']
   },
   {
-    id: 'report',
-    title: 'Findings and reporting',
+    id: 'proof',
+    title: 'Proof of goal — verify the objective with evidence, then stop',
     description:
-      'consolidate observations, assign severity, document evidence, and prepare remediation guidance.',
-    dependsOn: ['scope', 'baseline', 'routes', 'transport', 'auth', 'authz', 'input']
+      'demonstrate the objective with a verified Fact, record the goal proof, and then stop.',
+    dependsOn: ['authz']
+  },
+  {
+    id: 'persistence',
+    title: 'Persistence — maintain access',
+    description:
+      'maintain access through a webshell or backdoor, cron/startup/service persistence, account creation, SSH keys, or token/session persistence.',
+    dependsOn: ['proof']
+  },
+  {
+    id: 'privesc',
+    title: 'Privilege escalation — host and OS root',
+    description:
+      'escalate privilege on the host/OS with SUID/sudo checks, kernel and service misconfigurations, credential reuse, and token stealing.',
+    dependsOn: ['persistence']
+  },
+  {
+    id: 'lateral',
+    title: 'Lateral movement — pivoting',
+    description:
+      'discover internal ports and routes, pivot via a ligolo-ng tunnel, and reuse credentials across hosts.',
+    dependsOn: ['privesc']
+  },
+  {
+    id: 'exfil',
+    title: 'Exfiltration — bounded data extraction',
+    description:
+      'extract bounded data through verified access, confirm blind/out-of-band channels, and exfiltrate over the tunnel.',
+    dependsOn: ['lateral']
+  },
+  {
+    id: 'c2',
+    title: 'Command & control — ligolo-ng',
+    description:
+      'establish command and control with a ligolo-ng proxy/agent tunnel, a listener, and session control.',
+    dependsOn: ['exfil']
   }
 ];
 
 /**
- * Return a fresh copy of the structured eight-stage plan.
+ * Return a fresh copy of the structured ten-stage kill-chain plan.
  */
 export function getStructuredPlan() {
   return STAGE_DEFINITIONS.map((step) => ({

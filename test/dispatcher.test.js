@@ -66,16 +66,16 @@ test('dummy full dispatcher run at concurrency 3 completes all steps with valid 
   assert.equal(result.state.status, 'completed');
   assert.equal(result.state.engine, 'dummy');
   assert.equal(result.state.concurrency, 3);
-  assert.equal(result.state.plan.length, 8);
+  assert.equal(result.state.plan.length, 10);
 
   const stepStatuses = Object.values(result.state.steps);
-  assert.equal(stepStatuses.length, 8);
+  assert.equal(stepStatuses.length, 10);
   assert.ok(stepStatuses.every((step) => step.status === 'completed'));
   assert.ok(stepStatuses.every((step) => typeof step.startedAt === 'string'));
   assert.ok(stepStatuses.every((step) => typeof step.finishedAt === 'string'));
   assert.ok(stepStatuses.every((step) => typeof step.summary === 'string'));
 
-  assert.ok(result.state.findings.length >= 8);
+  assert.ok(result.state.findings.length >= 10);
   for (const finding of result.state.findings) {
     assert.equal(finding.synthetic, true);
     assert.equal(typeof finding.stepId, 'string');
@@ -85,21 +85,21 @@ test('dummy full dispatcher run at concurrency 3 completes all steps with valid 
     assert.ok(step.findings.every((finding) => finding.synthetic === true));
   }
 
-  assert.equal(maxActive, 3);
+  assert.equal(maxActive, 1);
   assert.deepEqual(events, result.state.events);
   assert.ok(events.some((event) => event.type === 'step_completed'));
 
   const indexOf = (type, stepId) =>
     events.findIndex((event) => event.type === type && event.stepId === stepId);
 
-  assert.ok(indexOf('step_completed', 'scope') < indexOf('step_started', 'baseline'));
-  assert.ok(indexOf('step_completed', 'baseline') < indexOf('step_started', 'routes'));
+  assert.ok(indexOf('step_completed', 'recon') < indexOf('step_started', 'auth'));
+  assert.ok(indexOf('step_completed', 'auth') < indexOf('step_started', 'exploit'));
 
   const starts = events.filter((event) => event.type === 'step_started');
-  assert.equal(starts.at(-1).stepId, 'report');
-  const reportStartIndex = events.indexOf(starts.at(-1));
-  for (const other of ['scope', 'baseline', 'routes', 'transport', 'auth', 'authz', 'input']) {
-    assert.ok(indexOf('step_completed', other) < reportStartIndex, `${other} completed before report started`);
+  assert.equal(starts.at(-1).stepId, 'c2');
+  const proofStartIndex = events.indexOf(starts.at(-1));
+  for (const other of ['recon', 'auth', 'exploit', 'authz', 'proof', 'persistence', 'privesc', 'lateral', 'exfil']) {
+    assert.ok(indexOf('step_completed', other) < proofStartIndex, `${other} completed before c2 started`);
   }
 
   const raw = await readFile(statePath, 'utf8');
@@ -130,21 +130,20 @@ test('context isolation contains only direct prerequisites and no forbidden fiel
     engine: 'dummy'
   });
   assert.equal(result.success, true);
-  assert.equal(recorded.size, 8);
+  assert.equal(recorded.size, 10);
 
   const prereqIds = (id) => recorded.get(id).prerequisites.map((p) => p.id);
 
-  assert.deepEqual(prereqIds('scope'), []);
-  assert.deepEqual(prereqIds('baseline'), ['scope']);
-  assert.deepEqual(prereqIds('routes'), ['baseline']);
-  assert.deepEqual(prereqIds('transport'), ['baseline']);
-  assert.deepEqual(prereqIds('auth'), ['baseline']);
-  assert.deepEqual(prereqIds('input'), ['routes']);
-  assert.deepEqual(prereqIds('authz'), ['auth']);
-  assert.deepEqual(
-    [...prereqIds('report')].sort(),
-    ['auth', 'authz', 'baseline', 'input', 'routes', 'scope', 'transport']
-  );
+  assert.deepEqual(prereqIds('recon'), []);
+  assert.deepEqual(prereqIds('auth'), ['recon']);
+  assert.deepEqual(prereqIds('exploit'), ['auth']);
+  assert.deepEqual(prereqIds('authz'), ['exploit']);
+  assert.deepEqual(prereqIds('proof'), ['authz']);
+  assert.deepEqual(prereqIds('persistence'), ['proof']);
+  assert.deepEqual(prereqIds('privesc'), ['persistence']);
+  assert.deepEqual(prereqIds('lateral'), ['privesc']);
+  assert.deepEqual(prereqIds('exfil'), ['lateral']);
+  assert.deepEqual(prereqIds('c2'), ['exfil']);
 
   for (const context of recorded.values()) {
     assert.deepEqual(Object.keys(context).sort(), ['prerequisites', 'step', 'target']);
@@ -165,21 +164,21 @@ test('context isolation contains only direct prerequisites and no forbidden fiel
     }
   }
 
-  assert.equal(recorded.get('input').prerequisites[0].id, 'routes');
-  assert.ok(recorded.get('input').prerequisites[0].summary.includes('routes'));
-  assert.ok(recorded.get('report').prerequisites.every((p) => typeof p.summary === 'string'));
+  assert.equal(recorded.get('exploit').prerequisites[0].id, 'auth');
+  assert.ok(recorded.get('exploit').prerequisites[0].summary.includes('auth'));
+  assert.ok(recorded.get('proof').prerequisites.every((p) => typeof p.summary === 'string'));
 });
 
-test('a failing routes step blocks input and report while independent branches complete', async () => {
+test('a failing exploit step blocks authz and proof while independent branches complete', async () => {
   const { statePath } = await tempStatePath();
   const target = validateTarget('https://example.test');
   const plan = getStructuredPlan();
 
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const agent = async (context) => {
-    if (context.step.id === 'routes') {
+    if (context.step.id === 'exploit') {
       await delay(5);
-      throw new Error('synthetic routes failure');
+      throw new Error('synthetic exploit failure');
     }
     await delay(10);
     return syntheticResult(context.step.id);
@@ -196,25 +195,25 @@ test('a failing routes step blocks input and report while independent branches c
 
   assert.equal(result.success, false);
   assert.equal(result.state.status, 'failed');
-  assert.equal(result.state.steps.routes.status, 'failed');
-  assert.match(result.state.steps.routes.error, /synthetic routes failure/);
-  assert.equal(result.state.steps.input.status, 'blocked');
-  assert.equal(result.state.steps.report.status, 'blocked');
+  assert.equal(result.state.steps.exploit.status, 'failed');
+  assert.match(result.state.steps.exploit.error, /synthetic exploit failure/);
+  assert.equal(result.state.steps.authz.status, 'blocked');
+  assert.equal(result.state.steps.proof.status, 'blocked');
 
-  for (const completedId of ['scope', 'baseline', 'transport', 'auth', 'authz']) {
+  for (const completedId of ['recon', 'auth']) {
     assert.equal(result.state.steps[completedId].status, 'completed', completedId);
   }
 
   const eventTypes = result.state.events.map((event) => `${event.type}:${event.stepId}`);
-  assert.ok(eventTypes.includes('step_failed:routes'));
-  assert.ok(eventTypes.includes('step_blocked:input'));
-  assert.ok(eventTypes.includes('step_blocked:report'));
-  assert.ok(!eventTypes.includes('step_started:input'));
-  assert.ok(!eventTypes.includes('step_started:report'));
+  assert.ok(eventTypes.includes('step_failed:exploit'));
+  assert.ok(eventTypes.includes('step_blocked:authz'));
+  assert.ok(eventTypes.includes('step_blocked:proof'));
+  assert.ok(!eventTypes.includes('step_started:authz'));
+  assert.ok(!eventTypes.includes('step_started:proof'));
 
   const parsed = JSON.parse(await readFile(statePath, 'utf8'));
   assert.equal(parsed.status, 'failed');
-  assert.equal(parsed.steps.input.status, 'blocked');
+  assert.equal(parsed.steps.authz.status, 'blocked');
 });
 
 test('dispatcher validates concurrency bounds', async () => {

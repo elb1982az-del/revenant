@@ -28,10 +28,23 @@ import {
 } from './strict-evidence.js';
 import { createFactIntentGraph } from './fact-intent-graph.js';
 import { runWebChecks } from './web-checks.js';
+import {
+  STAGE_ORDER,
+  STAGE_LABELS,
+  STAGE_DOORS,
+  FINAL_STAGE,
+  isValidStage,
+  nextStage,
+  isFinalStage,
+  getStageDoors,
+  getStageObjective,
+  buildDoorKey
+} from './stage-chain.js';
+import { createLigoloController, defaultLigoloRunDir } from '../tools/ligolo.js';
+
+export { STAGE_ORDER, STAGE_LABELS, STAGE_DOORS, FINAL_STAGE };
 
 export const DEFAULT_MAX_TOOL_CALLS = Infinity;
-export const HARD_MAX_ITERATIONS = 100;
-export const DEFAULT_MAX_ITERATIONS = HARD_MAX_ITERATIONS;
 export const DEFAULT_TOKEN_BUDGET = 1500000;
 export const DEFAULT_MAX_REPEATED_CALLS = 3;
 export const DEFAULT_AI_WORKERS = 3;
@@ -44,30 +57,87 @@ export const AI_MAX_RESPONSE_BYTES = Infinity;
 export const AI_MAX_REQUEST_BODY_BYTES = Infinity;
 export const AI_MAX_REDIRECTS = Infinity;
 
+export const DEFAULT_GOAL =
+  'Prove a concrete, code-verified security impact against the target.';
+
+export const PERSISTENCE_RULE =
+  'If the path is permanently closed, look for another door — do not stop, do not ask. Only stop when the goal is proven or the budget runs out.';
+
 /**
  * Static system prompt for graph workers. This prompt intentionally contains
- * no hardcoded tool list or fixed sequence: the current Kali arsenal is
- * discovered at runtime and exposed via the per-call tool schema and graph
- * context message.
+ * no hardcoded tool list: the current Kali arsenal is discovered at runtime
+ * and exposed via the per-call tool schema and graph context message. The
+ * hardcoded ten-stage kill chain is enforced by engine code: every Intent has
+ * a stage, workers only claim Intents from the active stage, and the active
+ * stage advances deterministically only when its exit condition is met.
  */
 export const AI_SYSTEM_PROMPT =
   'You are an autonomous web application security assessment worker authorized to test the target. ' +
   'You and the other parallel workers share a Fact-Intent Graph: Facts are strictly verified findings, ' +
   'Intents are directions to explore, and Hints are operator guidance. Read the shared graph on every turn, ' +
   'follow operator hints, and dynamically choose the next action and a tool from the runtime available tool schema. ' +
-  'No fixed sequence is prescribed. Open Intents are ranked by how strongly they connect to existing verified Facts and evidence, ' +
+  'The hardcoded ten-stage kill chain is enforced by engine code (activeStage): every Intent carries a stage and workers may only claim Intents whose stage matches the active stage. ' +
+  'Work the kill chain in order without skipping: ' +
+  'Recon (map endpoints/APIs/login/JS surface) -> ' +
+  'Auth (log in, bypass login, JWT/session weaknesses, default/weak credentials) -> ' +
+  'Exploitation (prove real impact: SQLi, XSS, RCE, SSTI, command injection, file upload, path traversal) -> ' +
+  'Authz escalation (IDOR, admin endpoints, role escalation using what exploitation gave you) -> ' +
+  'Proof of goal (demonstrate the objective with a verified Fact and call prove_goal, then stop) -> ' +
+  'Persistence (maintain access) -> ' +
+  'Privilege escalation (host/OS SUID/sudo, kernel/service misconfig, credential reuse, token stealing) -> ' +
+  'Lateral movement (internal discovery, pivot via a tunnel, credential reuse across hosts) -> ' +
+  'Exfiltration (bounded data extraction via verified access, blind/OOB checks, exfil over tunnel) -> ' +
+  'Command & control (tunnel proxy/agent, listener, session control). ' +
+  'When the active stage is dead-ended the engine deterministically creates another-door Intents for the same stage; use the ligolo tool for tunneling/pivot/C2 actions (start_proxy, stop_proxy, start_agent, stop_agent, status, command). ' +
+  'The Fact-Intent Graph keeps you free: Open Intents are ranked by how strongly they connect to existing verified Facts and evidence, ' +
   'but ranking is advisory only: zero-evidence Intents remain claimable and retries are never hard-blocked; you still choose freely. ' +
   'Only code-verified raw evidence creates a Fact: a finding requires a real first ' +
   'and second raw request or tool run with the same method and URL and a proof descriptor matching BOTH raw responses. ' +
   'Never claim or label a finding as verified yourself; model-provided verification claims are ignored. ' +
   'Chain rule: immediately after a verified Fact is added, that Intent is closed and a follow-up Intent is created only when the finding gives a concrete lead (a real endpoint, path, or token); ' +
-  'if the finding reveals no concrete lead the chain stops. Never retry the already-verified endpoint/payload (retries are blocked) and move to the revealed lead. ' +
+  'if the finding reveals no concrete lead, do not stop: the engine creates another-door Intents (createdBy: engine-door) so exploration keeps going. Never retry the already-verified endpoint/payload (retries are blocked) and move to the revealed lead. ' +
   'When a verified Fact is a fingerprint/technology finding with no direct endpoint/path/token lead, the engine creates a Fingerprint probe Intent: probe discovered/known routes, API endpoints, robots.txt, sitemap.xml, and OpenAPI/Swagger/GraphQL paths with http_request before concluding that no concrete lead remains. ' +
+  'Persistence rule: ' +
+  PERSISTENCE_RULE + ' ' +
+  'Do not ask the operator for permission or guidance mid-run; decide and continue. ' +
   'Sessions persist automatically via the per-run cookie jar: cookies set by Set-Cookie are sent on matching later requests (including verification requests), so after login the authenticated session is reused. ' +
   'Use the session tool to set cookies manually or clear the jar when switching accounts; for CSRF-protected forms, read the token with a GET (and capture its cookie) and send it back in the POST body or header. ' +
-  'Only stop when those probes find nothing concrete. ' +
   'Use exploration tools to investigate, propose new intents for promising directions, and complete your claimed intent ' +
-  'when finished. Report only what was actually observed.';
+  'when finished. When verified Facts demonstrate the engagement goal, call prove_goal with those Fact IDs; that is the only way the run stops as a success. ' +
+  'Report only what was actually observed.';
+
+/**
+ * Fact-text patterns used by the deterministic stage exit conditions. A
+ * verified Fact matching a stage's objective exits that stage once its stage
+ * Intents are all closed.
+ */
+const STAGE_FACT_PATTERNS = {
+  auth: [
+    /\b(?:session|logged?\s*in|authenticated|auth\s*bypass|default\s+credential|weak\s+credential|credential\s+valid|jwt|token\s+forg|password\s+reset)\b/i
+  ],
+  exploit: [
+    /\b(?:sql\s*injection|sqli|xss|cross[- ]site\s+scripting|ssti|template\s+injection|command\s+injection|rce|remote\s+code\s+execution|path\s+traversal|local\s+file\s+inclusion|lfi|file\s+upload|ssrf|xxe)\b/i
+  ],
+  authz: [
+    /\b(?:idor|insecure\s+direct\s+object|broken\s+access\s+control|authz|authorization\s+bypass|privilege\s+escalation|role\s+escalation|admin\s+endpoint|forced\s+browsing|method\s+override|horizontal\s+escalation|vertical\s+escalation)\b/i
+  ],
+  proof: [],
+  persistence: [
+    /\b(?:persisten(?:ce|t)|webshell|backdoor|cron|systemd|startup|new\s+account|account\s+creat|ssh\s+key|token\s+persistence|session\s+persistence)\b/i
+  ],
+  privesc: [
+    /\b(?:privilege\s+escalat|privesc|suid|sudo|root\s+access|kernel\s+(?:exploit|misconfig)|credential\s+reuse|token\s+steal)\b/i
+  ],
+  lateral: [
+    /\b(?:lateral|pivot|internal\s+(?:port|host|service|network)|ligolo|tunnel|credential\s+reuse\s+across)\b/i
+  ],
+  exfil: [
+    /\b(?:exfil|data\s+extraction|blind\s+(?:oob|out[- ]of[- ]band)|out[- ]of[- ]band|dns\s+callback|extracted\s+data)\b/i
+  ],
+  c2: [
+    /\b(?:command\s*(?:&|and)\s*control|c2|ligolo\s+(?:proxy|agent|tunnel)|listener|session\s+control)\b/i
+  ]
+};
 
 const PROOF_TYPES = [
   'status',
@@ -253,6 +323,45 @@ export function compactToolResultForHistory(name, result, maxChars = MAX_HISTORY
       outputLength: output.length,
       outputTruncated: output.length > 1500,
       proofSnippets: proof
+    };
+  } else if (name === 'ligolo' && result && typeof result === 'object') {
+    const tailLines = (entry) =>
+      Array.isArray(entry?.lastLogLines)
+        ? entry.lastLogLines.slice(-10).map((line) => truncateForHistory(line, 300))
+        : [];
+    compact = {
+      action: result.action ?? null,
+      error: result.error ? truncateForHistory(result.error, 600) : undefined,
+      ok: result.ok === true,
+      stopped: result.stopped ?? undefined,
+      alreadyRunning: result.alreadyRunning ?? undefined,
+      role: result.role ?? undefined,
+      pid: result.pid ?? undefined,
+      logFile: result.logFile ?? undefined,
+      command: result.command ? truncateForHistory(result.command, 400) : undefined,
+      proxy: result.proxy
+        ? {
+            running: result.proxy.running === true,
+            pid: result.proxy.pid ?? null,
+            addr: result.proxy.addr ?? null,
+            lastLogLines: tailLines(result.proxy)
+          }
+        : undefined,
+      agent: result.agent
+        ? {
+            running: result.agent.running === true,
+            pid: result.agent.pid ?? null,
+            lastLogLines: tailLines(result.agent)
+          }
+        : undefined,
+      proxyCommand: result.proxy ? truncateForHistory(result.proxy, 400) : undefined,
+      agentCommand: result.agent && typeof result.agent === 'string'
+        ? truncateForHistory(result.agent, 400)
+        : undefined,
+      commands: Array.isArray(result.commands)
+        ? result.commands.slice(-5).map((line) => truncateForHistory(line, 400))
+        : undefined,
+      detail: result.detail ? truncateForHistory(result.detail, 400) : undefined
     };
   } else if (name === 'session' && result && typeof result === 'object') {
     compact = {
@@ -1163,7 +1272,8 @@ export async function seedOpenApiIntents({
           rationale: `Discovered via OpenAPI ${specPath}: ${method.toUpperCase()} ${normalizedPath}${
             fields.length > 0 ? ` with JSON body fields ${fields.join(', ')}` : ''
           }.`,
-          createdBy: 'engine-openapi'
+          createdBy: 'engine-openapi',
+          stage: 'recon'
         });
         result.intents.push(added);
       } catch (error) {
@@ -1320,7 +1430,8 @@ export async function seedGraphqlIntents({
         target: `${origin}${endpoint}`,
         priority: 6,
         rationale: `Discovered via GraphQL introspection at ${endpoint}: query field ${name} (sample query ${sampleQuery}).`,
-        createdBy: 'engine-graphql'
+        createdBy: 'engine-graphql',
+        stage: 'recon'
       });
       seededKeys.add(dedupeKey);
       existing.add(`${normalizedTargetKey(endpoint)}#graphql:${name}`);
@@ -1563,7 +1674,8 @@ export async function seedAccessControlDiffs({
             target: candidate.url,
             priority: 7,
             rationale: `Differential access-control check (engine-authdiff): anonymous == authenticated for ${candidate.url}.`,
-            createdBy: 'engine-authdiff'
+            createdBy: 'engine-authdiff',
+            stage: 'recon'
           });
           existing.add(candidate.key);
           result.intents.push(added);
@@ -2039,7 +2151,8 @@ export async function seedReconIntents({
           target: fullTarget,
           priority: guess.priority,
           rationale: `Discovered via ${guess.source}.`,
-          createdBy: 'engine-recon'
+          createdBy: 'engine-recon',
+          stage: 'recon'
         });
         existingTargets.add(path);
         result.intents.push(added);
@@ -2439,7 +2552,8 @@ function compactIntent(intent) {
       ? intent.evidenceReasons
       : [],
     attempts: Number.isFinite(intent.attempts) ? intent.attempts : 1,
-    closed: intent.closed === true
+    closed: intent.closed === true,
+    ...(intent.stage ? { stage: intent.stage } : {})
   };
   if (intent.closedByFactId) compact.closedByFactId = intent.closedByFactId;
   if (intent.parentIntentId) compact.parentIntentId = intent.parentIntentId;
@@ -2506,6 +2620,45 @@ function buildWorkerTools(installedAdapters) {
               type: 'string',
               description:
                 'Optional URL used to scope cookies set with action "set".'
+            }
+          },
+          required: ['action']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'ligolo',
+        description:
+          'Manage ligolo-ng tunneling/pivoting (post-exploitation lateral/exfil/c2 stages) via the /usr/bin/ligolo-ng wrapper. Actions: "start_proxy" spawns `ligolo-ng proxy -daemon -nobanner -selfcert -laddr <addr>` (default 127.0.0.1:11601) detached and returns its pid + log path; "stop_proxy" stops the tracked proxy; "status" reports proxy/agent running state, pids, and bounded last log lines; "start_agent" spawns `ligolo-ng agent -connect <host:port>` (default: the proxy addr; optional ignoreCert adds -ignore-cert) detached and returns pid + log path; "stop_agent" stops the tracked agent; "command" returns and records the exact proxy/agent commands for a manual pivot without executing them. Addresses must be strict <host>:<port> or [IPv6]:<port> (no shell metacharacters).',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['start_proxy', 'stop_proxy', 'status', 'start_agent', 'stop_agent', 'command'],
+              description: 'ligolo-ng action to perform.'
+            },
+            addr: {
+              type: 'string',
+              description:
+                'Optional <host>:<port> address for the proxy listener (start_proxy) or agent target (start_agent).'
+            },
+            connect: {
+              type: 'string',
+              description:
+                'Optional <host>:<port> the agent connects to (alias of addr for start_agent).'
+            },
+            proxyAddr: {
+              type: 'string',
+              description:
+                'Optional <host>:<port> proxy address used by the command action.'
+            },
+            ignoreCert: {
+              type: 'boolean',
+              description:
+                'For start_agent/command: add -ignore-cert to accept the self-signed proxy certificate.'
             }
           },
           required: ['action']
@@ -2659,7 +2812,7 @@ function buildWorkerTools(installedAdapters) {
       function: {
         name: 'propose_intent',
         description:
-          'Add a new exploration direction (Intent) to the shared Fact-Intent Graph. Other parallel workers can see and claim it on their next turn. Optional parentFactId links to an existing verified Fact so ranking prioritizes evidence-backed paths; optional retryOf marks a retry of an earlier Intent. Ranking is advisory and never hard-blocks a retry.',
+          'Add a new exploration direction (Intent) to the shared Fact-Intent Graph for the active kill-chain stage. Other parallel workers can see and claim it on their next turn. Optional parentFactId links to an existing verified Fact so ranking prioritizes evidence-backed paths; optional retryOf marks a retry of an earlier Intent. Ranking is advisory and never hard-blocks a retry.',
         parameters: {
           type: 'object',
           properties: {
@@ -2702,6 +2855,34 @@ function buildWorkerTools(installedAdapters) {
           required: ['status']
         }
       }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'prove_goal',
+        description:
+          'Call ONLY when verified Facts demonstrate the engagement goal. Proves the goal and ends the run (stop reason goal_reached). Every factId must be an existing, strictly verified Fact in the shared graph; unknown or unverified IDs are rejected and the run continues.',
+        parameters: {
+          type: 'object',
+          properties: {
+            goal: {
+              type: 'string',
+              description: 'The engagement goal being proven.'
+            },
+            summary: {
+              type: 'string',
+              description: 'Concise plain-English summary of how the verified Facts prove the goal.'
+            },
+            factIds: {
+              type: 'array',
+              items: { type: 'string' },
+              minItems: 1,
+              description: 'IDs of existing verified Facts that prove the goal.'
+            }
+          },
+          required: ['goal', 'summary', 'factIds']
+        }
+      }
     }
   );
 
@@ -2715,7 +2896,6 @@ export function createAiReportAgent({
   fetchImpl,
   endpoint,
   maxToolCalls,
-  maxIterations,
   tokenBudget,
   maxRepeatedCalls,
   maxHistoryChars,
@@ -2746,7 +2926,10 @@ export function createAiReportAgent({
   webChecksMaxChecks,
   webChecks = null,
   authDiff = null,
-  signal
+  goal,
+  signal,
+  spawnImpl,
+  ligoloRunDir: ligoloRunDirOption
 } = {}) {
   if (typeof apiKey !== 'string' || apiKey.trim() === '') {
     const error = new Error(
@@ -2773,17 +2956,8 @@ export function createAiReportAgent({
     maxToolCalls ?? envMaxTools,
     DEFAULT_MAX_TOOL_CALLS
   );
-  const rawMaxIterations = normalizePositiveInt(
-    maxIterations ?? readEnvValue(env, 'REVENANT_AI_MAX_ITERATIONS'),
-    DEFAULT_MAX_ITERATIONS
-  );
-  // Hard cap: no option or env value (including Infinity) can raise the
-  // per-intent or per-run iteration count above HARD_MAX_ITERATIONS.
-  const effectiveMaxIterations = Math.min(
-    Number.isFinite(rawMaxIterations) ? rawMaxIterations : HARD_MAX_ITERATIONS,
-    HARD_MAX_ITERATIONS
-  );
-  const effectiveMaxRunIterations = HARD_MAX_ITERATIONS;
+  // No hard iteration cap: the chain runs until the goal is proven, the token
+  // budget is exhausted, or the operator stops the run.
   const effectiveTokenBudget = normalizeTokenBudget(
     tokenBudget ?? readEnvValue(env, 'REVENANT_AI_TOKEN_BUDGET'),
     DEFAULT_TOKEN_BUDGET
@@ -2859,6 +3033,10 @@ export function createAiReportAgent({
       : () => Date.now();
   const nowIso = () => new Date(nowMs()).toISOString();
   const startedAtMs = nowMs();
+  const effectiveGoal =
+    typeof goal === 'string' && goal.trim() !== ''
+      ? goal.trim()
+      : DEFAULT_GOAL;
 
   async function callModel(messages, tools, { toolChoice = 'auto' } = {}) {
     const body = {
@@ -3320,12 +3498,15 @@ export function createAiReportAgent({
       graph.addIntent({
         title: 'Initial exploration',
         direction:
-          `Explore ${targetUrl} for verifiable security weaknesses. Follow operator hints, ` +
-          'read the shared Fact-Intent Graph every turn, and choose tools dynamically from the runtime arsenal.',
+          `Explore ${targetUrl} for verifiable security weaknesses using the hardcoded ten-stage kill chain ` +
+          '(Recon -> Auth -> Exploitation -> Authz escalation -> Proof of goal -> Persistence -> Privilege escalation -> Lateral movement -> Exfiltration -> Command & control). ' +
+          'Follow operator hints, read the shared Fact-Intent Graph every turn, and choose tools dynamically from the runtime arsenal. ' +
+          'Prove the goal with prove_goal once verified Facts demonstrate it.',
         target: targetUrl,
         priority: 5,
         rationale: 'Initial open exploration direction created by the graph engine.',
-        createdBy: 'engine'
+        createdBy: 'engine',
+        stage: 'recon'
       });
     }
 
@@ -3371,9 +3552,185 @@ export function createAiReportAgent({
     const tokenTotals = { prompt: 0, completion: 0, total: 0 };
     const workerErrors = [];
     let stopInfo = null;
-    let noConcreteLeadSeen = false;
+    let goalProof = null;
+    const doorHistory = new Set();
+    const doorStageRounds = new Map();
+    let doorRound = 0;
+    let doorTotal = 0;
     const probedFactIds = new Set();
+
+    // Hardcoded ten-stage chain state (enforced by engine code).
+    let activeStage = STAGE_ORDER[0];
+    const stageHistory = [
+      { stage: activeStage, enteredAt: nowIso(), reason: 'initial' }
+    ];
+    const exhaustedStages = new Set();
+    let ligoloRunDir = null;
+    let ligoloController = null;
     const elapsedMs = () => Math.max(0, nowMs() - startedAtMs);
+
+    function getLigoloController() {
+      if (!ligoloController) {
+        ligoloRunDir =
+          ligoloRunDir ||
+          defaultLigoloRunDir({ stateDir: null, now: nowMs });
+        ligoloController = createLigoloController({
+          runDir: ligoloRunDir,
+          ...(typeof spawnImpl === 'function' ? { spawnImpl } : {}),
+          ...(typeof ligoloRunDirOption === 'string' && ligoloRunDirOption !== ''
+            ? { runDir: ligoloRunDirOption }
+            : {})
+        });
+      }
+      return ligoloController;
+    }
+
+    function cleanupLigolo() {
+      if (!ligoloController) return;
+      try {
+        ligoloController.cleanup();
+      } catch {
+        // cleanup must never break the run result
+      }
+    }
+
+    function currentActiveStage() {
+      return activeStage;
+    }
+
+    function setActiveStage(stage, reason = '') {
+      if (!isValidStage(stage) || stage === activeStage) return;
+      activeStage = stage;
+      stageHistory.push({
+        stage,
+        enteredAt: nowIso(),
+        ...(reason ? { reason } : {})
+      });
+      pushTrace({
+        type: 'stage_advance',
+        stage,
+        ...(reason ? { reason } : {}),
+        at: nowIso()
+      });
+    }
+
+    /**
+     * Advance the active stage deterministically (never skipping: only one
+     * step at a time) when the stage exit condition is met. Returns true if
+     * the active stage changed.
+     *
+     * Exit conditions:
+     *  - recon: seeded recon intents all closed/done, or recon doors exhausted
+     *  - auth: auth doors exhausted OR a session/auth Fact closes it
+     *  - exploit: an impact Fact is verified OR all exploit doors tried
+     *  - authz: escalation Fact verified OR all authz doors tried
+     *  - proof: goal proven (stops) or proof doors tried
+     *  - post-ex: stage doors exhausted or stage objective verified
+     *  - c2 (final): never advances; keeps generating doors until stop
+     */
+    function stageHasOpenIntent(stage) {
+      return (graph.peek().intents || []).some(
+        (intent) =>
+          (intent.status === 'open' || intent.status === 'claimed') &&
+          (intent.stage ?? activeStage) === stage
+      );
+    }
+
+    function hasVerifiedFactMatching(stage) {
+      const facts = graph.peek().facts || [];
+      if (facts.length === 0) return false;
+      const patterns = STAGE_FACT_PATTERNS[stage] || [];
+      if (patterns.length === 0) return false;
+      for (const fact of facts) {
+        const text = `${fact.title ?? ''} ${fact.description ?? ''} ${fact.evidence ?? ''} ${Array.isArray(fact.cwes) ? fact.cwes.join(' ') : ''}`.toLowerCase();
+        if (patterns.some((pattern) => pattern.test(text))) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function stageDoorExhausted(stage) {
+      const doors = getStageDoors(stage);
+      if (doors.length === 0) return true;
+      const { attemptedKeys } = collectDoorDedupe(stage);
+      // Every door must have at least its first variation attempted.
+      for (const door of doors) {
+        const baseVariations =
+          Array.isArray(door.variations) && door.variations.length > 0
+            ? door.variations
+            : ['default'];
+        let doorTried = false;
+        for (const variation of baseVariations) {
+          for (const key of attemptedKeys) {
+            if (key.startsWith(`door:${stage}:${door.key}:`)) {
+              doorTried = true;
+              break;
+            }
+          }
+          if (doorTried) break;
+        }
+        if (!doorTried) return false;
+      }
+      return exhaustedStages.has(stage);
+    }
+
+    function evaluateStageExit(stage) {
+      if (isFinalStage(stage)) return { exit: false, reason: '' };
+      if (stageHasOpenIntent(stage)) {
+        return { exit: false, reason: '' };
+      }
+      if (stage === 'recon') {
+        const seededReconOpen = (graph.peek().intents || []).some(
+          (intent) =>
+            (intent.status === 'open' || intent.status === 'claimed') &&
+            (intent.stage ?? activeStage) === 'recon'
+        );
+        if (!seededReconOpen) {
+          return { exit: true, reason: 'recon intents closed/done' };
+        }
+        return { exit: false, reason: '' };
+      }
+      if (stage === 'auth') {
+        if (hasVerifiedFactMatching('auth') || exhaustedStages.has('auth')) {
+          return { exit: true, reason: 'auth doors exhausted or auth Fact closed' };
+        }
+        return { exit: false, reason: '' };
+      }
+      if (stage === 'exploit') {
+        if (hasVerifiedFactMatching('exploit') || exhaustedStages.has('exploit')) {
+          return { exit: true, reason: 'impact Fact verified or exploit doors exhausted' };
+        }
+        return { exit: false, reason: '' };
+      }
+      if (stage === 'authz') {
+        if (hasVerifiedFactMatching('authz') || exhaustedStages.has('authz')) {
+          return { exit: true, reason: 'escalation Fact verified or authz doors exhausted' };
+        }
+        return { exit: false, reason: '' };
+      }
+      if (stage === 'proof') {
+        if (goalProof || hasVerifiedFactMatching('proof') || exhaustedStages.has('proof')) {
+          return { exit: true, reason: 'proof objective verified or proof doors exhausted' };
+        }
+        return { exit: false, reason: '' };
+      }
+      // Post-ex stages: persistence, privesc, lateral, exfil
+      if (hasVerifiedFactMatching(stage) || exhaustedStages.has(stage)) {
+        return { exit: true, reason: `${stage} objective verified or doors exhausted` };
+      }
+      return { exit: false, reason: '' };
+    }
+
+    function advanceStageIfReady() {
+      if (isFinalStage(activeStage)) return false;
+      const evaluation = evaluateStageExit(activeStage);
+      if (!evaluation.exit) return false;
+      const next = nextStage(activeStage);
+      if (!next) return false;
+      setActiveStage(next, evaluation.reason);
+      return true;
+    }
 
     if (reconSeedError || reconSeedResult.requests > 0) {
       pushTrace({
@@ -4035,6 +4392,17 @@ export function createAiReportAgent({
       };
     }
 
+    async function executeLigolo(args) {
+      const controller = getLigoloController();
+      try {
+        return await controller.execute(args);
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : String(error)
+        };
+      }
+    }
+
     function executeProposeIntent(args, workerId, currentIntent) {
       if (!isPlainObject(args)) {
         return { error: 'propose_intent arguments must be an object.' };
@@ -4046,6 +4414,9 @@ export function createAiReportAgent({
         return { error: 'propose_intent requires a non-empty direction string.' };
       }
       try {
+        // Workers can only propose Intents for the active stage; optional
+        // stage is validated and otherwise defaults to activeStage.
+        const requestedStage = isValidStage(args.stage) ? args.stage : activeStage;
         const intent = graph.addIntent({
           title: args.title,
           direction: args.direction,
@@ -4057,7 +4428,8 @@ export function createAiReportAgent({
           parentFactId:
             typeof args.parentFactId === 'string' ? args.parentFactId : undefined,
           retryOf:
-            typeof args.retryOf === 'string' ? args.retryOf : undefined
+            typeof args.retryOf === 'string' ? args.retryOf : undefined,
+          stage: requestedStage
         });
         return {
           ok: true,
@@ -4067,7 +4439,8 @@ export function createAiReportAgent({
             title: intent.title,
             direction: intent.direction,
             priority: intent.priority,
-            status: intent.status
+            status: intent.status,
+            stage: intent.stage ?? requestedStage
           }
         };
       } catch (error) {
@@ -4107,6 +4480,88 @@ export function createAiReportAgent({
       };
     }
 
+    function executeProveGoal(args, currentIntent) {
+      if (!isPlainObject(args)) {
+        return { error: 'prove_goal arguments must be an object.' };
+      }
+      const goalText =
+        typeof args.goal === 'string' && args.goal.trim() !== ''
+          ? args.goal.trim()
+          : effectiveGoal;
+      const summary =
+        typeof args.summary === 'string' ? args.summary.trim() : '';
+      if (summary === '') {
+        return { error: 'prove_goal requires a non-empty summary.' };
+      }
+      const rawFactIds = Array.isArray(args.factIds) ? args.factIds : [];
+      const factIds = [...new Set(
+        rawFactIds
+          .filter((id) => typeof id === 'string' && id.trim() !== '')
+          .map((id) => id.trim())
+      )];
+      if (factIds.length === 0) {
+        return {
+          error:
+            'prove_goal requires factIds with at least one existing verified Fact ID.'
+        };
+      }
+      const snap = graph.snapshot();
+      const verifiedFacts = new Map(
+        (snap.facts || [])
+          .filter((fact) => fact && fact.verified === true)
+          .map((fact) => [fact.id, fact])
+      );
+      const validIds = factIds.filter((id) => verifiedFacts.has(id));
+      const invalidIds = factIds.filter((id) => !verifiedFacts.has(id));
+      if (validIds.length === 0) {
+        return {
+          error: `prove_goal rejected: none of the supplied factIds (${
+            factIds.join(', ')
+          }) are existing verified Facts. Verify the evidence with verify_finding first; the goal is not proven.`
+        };
+      }
+      const at = nowIso();
+      goalProof = {
+        goal: goalText,
+        summary,
+        factIds: validIds,
+        at
+      };
+      if (
+        currentIntent &&
+        typeof currentIntent.id === 'string' &&
+        currentIntent.id !== ''
+      ) {
+        graph.closeIntent(currentIntent.id, {
+          summary,
+          factId: validIds[0]
+        });
+      }
+      pushTrace({
+        type: 'goal_proven',
+        goal: goalText,
+        summary,
+        factIds: validIds,
+        ...(invalidIds.length > 0 ? { ignoredFactIds: invalidIds } : {})
+      });
+      requestStop(
+        'goal_reached',
+        `Goal proven with verified Fact(s): ${validIds.join(', ')}.`
+      );
+      return {
+        result: {
+          ok: true,
+          goal: goalText,
+          summary,
+          factIds: validIds,
+          ...(invalidIds.length > 0 ? { ignoredFactIds: invalidIds } : {}),
+          goalProven: true,
+          stopReason: 'goal_reached'
+        },
+        goalProof
+      };
+    }
+
     function buildFingerprintProbePaths(factUrl) {
       const paths = new Set(FINGERPRINT_PROBE_PATHS);
       let factPath = '';
@@ -4142,6 +4597,9 @@ export function createAiReportAgent({
       const snap = graph.snapshot();
       const seen = new Set();
       const created = [];
+      const followStage = isValidStage(closedIntent?.stage)
+        ? closedIntent.stage
+        : activeStage;
       for (const factRef of facts) {
         const id = factRef && typeof factRef.id === 'string' ? factRef.id : '';
         if (id === '' || seen.has(id)) continue;
@@ -4167,16 +4625,19 @@ export function createAiReportAgent({
             title: `Fingerprint probe: ${truncateText(factTitle, 62)}`,
             direction:
               `Verified fingerprint Fact ${fact.id} ("${factTitle}") from ${method} ${factUrl} contained no direct endpoint/path/token lead. ` +
-              'Before declaring no concrete lead, probe this target with http_request for discovered/known routes, API endpoints, robots.txt, sitemap, OpenAPI/Swagger, and GraphQL paths: ' +
+              'Probe this target with http_request for discovered/known routes, API endpoints, robots.txt, sitemap, OpenAPI/Swagger, and GraphQL paths: ' +
               `${probePaths.join(', ')}. ` +
-              'Check each path, follow discovered links/redirects, verify any concrete finding with verify_finding, and only complete this intent when these probes find nothing concrete. ' +
-              `Do not retry ${method} ${factUrl} — that endpoint/payload is already verified and blocked.`,
+              'Check each path, follow discovered links/redirects, verify any concrete finding with verify_finding. ' +
+              `Do not retry ${method} ${factUrl} — that endpoint/payload is already verified and blocked. ` +
+              PERSISTENCE_RULE + ' ' +
+              'Call prove_goal only when verified Facts demonstrate the engagement goal.',
             target: factUrl,
             priority: 8,
-            rationale: `Auto-created fingerprint probe after closing ${closedIntent.id} on verified Fact ${fact.id} with no concrete lead; known routes/paths must be probed before stopping.`,
+            rationale: `Auto-created fingerprint probe after closing ${closedIntent.id} on verified Fact ${fact.id}; known routes/paths are probed and exploration continues via the chain until the goal is proven.`,
             createdBy: 'engine-chain-probe',
             parentIntentId: closedIntent.id,
-            parentFactId: fact.id
+            parentFactId: fact.id,
+            stage: followStage
           });
           if (probeIntent) created.push(probeIntent);
           continue;
@@ -4215,9 +4676,235 @@ export function createAiReportAgent({
           rationale: `Auto-created after closing ${closedIntent.id} on verified Fact ${fact.id} with ${leads.length} concrete lead(s).`,
           createdBy: 'engine-chain',
           parentIntentId: closedIntent.id,
-          parentFactId: fact.id
+          parentFactId: fact.id,
+          stage: followStage
         });
         if (intent) created.push(intent);
+      }
+      return created;
+    }
+
+    // Per-stage door playbooks: when the active stage dead-ends (no open or
+    // claimed Intent exists for that stage), the engine deterministically
+    // creates "another door" Intents for the SAME stage from STAGE_DOORS.
+    // Doors are deduped per stage by door key + target; exhausted doors rotate
+    // to deeper variation cycles (payload/parameter/role/vector) instead of
+    // skipping the stage or stopping.
+    const DOOR_MAX_PER_ROUND = 4;
+    const DOOR_PRIORITY_BASE = 4;
+    const doorKeyById = new Map();
+    const doorIntentKeys = new WeakMap();
+    const stageDoorKeys = new Set();
+
+    function collectDiscoveredEndpoints() {
+      const endpoints = [];
+      const seen = new Set();
+      const add = (raw) => {
+        if (typeof raw !== 'string' || raw.trim() === '') return;
+        let resolved;
+        try {
+          resolved = new URL(raw.trim(), `${targetOrigin}/`);
+        } catch {
+          return;
+        }
+        if (resolved.origin !== targetOrigin) return;
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
+        const pathname = resolved.pathname.replace(/\/+$/g, '') || '/';
+        if (STATIC_ASSET_EXTENSION.test(pathname)) return;
+        const key = normalizedTargetKey(pathname, resolved.search);
+        if (seen.has(key)) return;
+        seen.add(key);
+        endpoints.push({ path: key, url: resolved.href });
+      };
+      for (const entry of discoveredSurface) {
+        add(entry?.url);
+        add(entry?.formAction);
+      }
+      for (const intent of graph.peek().intents || []) {
+        if (
+          intent?.createdBy !== 'engine-recon' &&
+          intent?.createdBy !== 'engine-openapi'
+        ) {
+          continue;
+        }
+        add(intent.target);
+      }
+      for (const form of reconSeedResult.loginForms || []) {
+        add(form?.action);
+      }
+      return endpoints;
+    }
+
+    function collectDoorDedupe(stage) {
+      const snap = graph.peek();
+      const verifiedTargets = new Set();
+      for (const fact of snap.facts || []) {
+        if (typeof fact?.url !== 'string') continue;
+        try {
+          const parsed = new URL(fact.url, `${targetOrigin}/`);
+          if (parsed.origin === targetOrigin) {
+            verifiedTargets.add(normalizedTargetKey(parsed.pathname, parsed.search));
+          }
+        } catch {
+          // ignore malformed fact url
+        }
+      }
+      const attemptedKeys = new Set();
+      for (const key of stageDoorKeys) {
+        if (key.startsWith(`door:${stage}:`)) attemptedKeys.add(key);
+      }
+      for (const intent of snap.intents || []) {
+        if (!intent || typeof intent !== 'object') continue;
+        if (intent.createdBy !== 'engine-door') continue;
+        if ((intent.stage ?? stage) !== stage) continue;
+        const tracked = doorKeyById.get(intent.id);
+        if (typeof tracked === 'string' && tracked !== '') {
+          attemptedKeys.add(tracked);
+        }
+        if (intent.status === 'open' || intent.status === 'claimed') {
+          // A still-active door must not be duplicated in the same round.
+          const activeKey = tracked ?? `title:${intent.title}`;
+          attemptedKeys.add(activeKey);
+        }
+      }
+      return { attemptedKeys, verifiedTargets };
+    }
+
+    function createAnotherDoorIntents(stage, limit = DOOR_MAX_PER_ROUND) {
+      const activeStage = isValidStage(stage) ? stage : currentActiveStage();
+      const cap =
+        Number.isFinite(limit) && limit > 0
+          ? Math.floor(limit)
+          : DOOR_MAX_PER_ROUND;
+      const stageDoors = getStageDoors(activeStage);
+      if (stageDoors.length === 0) return [];
+      const { attemptedKeys, verifiedTargets } = collectDoorDedupe(activeStage);
+      const candidates = [];
+      const roundForStage = doorStageRounds.get(activeStage) ?? 0;
+      const discoveredEndpoints = stageDoors.some((door) => door.endpointDriven)
+        ? collectDiscoveredEndpoints()
+        : [];
+
+      // Find the first untried door/variation/target combination for this
+      // stage. When every base variation of a door has been attempted, rotate
+      // to a deeper variation cycle (round-qualified payload/parameter/role/
+      // vector) so exhausted doors never stop or skip the stage.
+      const findCandidate = (door, cycleOffset) => {
+        const baseVariations =
+          Array.isArray(door.variations) && door.variations.length > 0
+            ? door.variations
+            : ['default'];
+        for (let cycle = cycleOffset; cycle < cycleOffset + 64; cycle += 1) {
+          const variations = baseVariations.map((base) =>
+            cycle >= 1 ? `${base} / cycle ${cycle}` : base
+          );
+          const rotation = (roundForStage + cycle) % variations.length;
+          const orderedVariations = [
+            ...variations.slice(rotation),
+            ...variations.slice(0, rotation)
+          ];
+          for (const variation of orderedVariations) {
+            if (door.endpointDriven) {
+              const endpointList =
+                discoveredEndpoints.length > 0
+                  ? discoveredEndpoints
+                  : [{ path: '/', url: `${targetOrigin}/`, root: true }];
+              for (const endpoint of endpointList) {
+                if (!endpoint.root && verifiedTargets.has(endpoint.path)) continue;
+                const targetKey = endpoint.root ? 'root' : endpoint.path;
+                const doorKey = buildDoorKey({
+                  stage: activeStage,
+                  doorKey: door.key,
+                  targetKey,
+                  variation,
+                  cycle
+                });
+                if (attemptedKeys.has(doorKey)) continue;
+                return {
+                  door,
+                  variation,
+                  endpoint: endpoint.root ? null : endpoint,
+                  doorKey,
+                  targetKey
+                };
+              }
+              continue;
+            }
+            const doorKey = buildDoorKey({
+              stage: activeStage,
+              doorKey: door.key,
+              targetKey: 'target',
+              variation,
+              cycle
+            });
+            if (attemptedKeys.has(doorKey)) continue;
+            return { door, variation, endpoint: null, doorKey, targetKey: 'target' };
+          }
+        }
+        return null;
+      };
+
+      // Rotate starting door per round so different doors are tried first.
+      const orderedDoors = [
+        ...stageDoors.slice(roundForStage % stageDoors.length),
+        ...stageDoors.slice(0, roundForStage % stageDoors.length)
+      ];
+      for (const door of orderedDoors) {
+        if (candidates.length >= cap) break;
+        const found = findCandidate(door, 0);
+        if (!found) continue;
+        attemptedKeys.add(found.doorKey);
+        candidates.push(found);
+      }
+
+      const created = [];
+      for (const candidate of candidates.slice(0, cap)) {
+        const { door, variation, endpoint, doorKey, targetKey } = candidate;
+        const target = endpoint ? endpoint.url : targetUrl;
+        const endpointNote = endpoint ? ` Target: ${endpoint.path}.` : '';
+        const hintNote = door.hint ? ` Suggested tool/action: ${door.hint}.` : '';
+        try {
+          const intent = graph.addIntent({
+            title: `Another door: ${truncateText(door.name, 70)} (${truncateText(variation, 40)})`,
+            direction:
+              `Work the ${activeStage} stage of the kill chain (${door.name}). ${door.direction}${endpointNote} ` +
+              hintNote + ' ' +
+              `Variation: ${variation}. ` +
+              PERSISTENCE_RULE + ' ' +
+              'Record any weakness with verify_finding; do not retry already-verified endpoints/payloads.',
+            target,
+            priority: DOOR_PRIORITY_BASE,
+            rationale: `Engine door playbook (${door.key}) — ${door.rationale} Created after ${roundForStage} round(s) in stage ${activeStage} with no open/claimed intents.`,
+            createdBy: 'engine-door',
+            stage: activeStage
+          });
+          if (intent && intent.id) {
+            stageDoorKeys.add(doorKey);
+            doorHistory.add(doorKey);
+            doorKeyById.set(intent.id, doorKey);
+            doorIntentKeys.set(intent, doorKey);
+            created.push(intent);
+          }
+        } catch {
+          // ignore intent creation failure; next door will be tried
+        }
+      }
+      if (created.length > 0) {
+        doorRound += 1;
+        doorTotal += created.length;
+        doorStageRounds.set(activeStage, roundForStage + 1);
+        pushTrace({
+          type: 'engine_door',
+          stage: activeStage,
+          round: doorRound,
+          created: created.length,
+          intentIds: created.map((intent) => intent.id)
+        });
+      } else {
+        // Exhaustion: advance the stage round so variation cycles rotate and
+        // the loop keeps progressing.
+        doorStageRounds.set(activeStage, roundForStage + 1);
+        doorRound += 1;
       }
       return created;
     }
@@ -4251,6 +4938,12 @@ export function createAiReportAgent({
         };
       return {
         target: { url: targetUrl, origin: targetOrigin },
+        goal: effectiveGoal,
+        activeStage,
+        stageLabel: STAGE_LABELS[activeStage] ?? activeStage,
+        stageObjective: getStageObjective(activeStage),
+        stageOrder: [...STAGE_ORDER],
+        ...(goalProof ? { goalProof } : {}),
         hints: snap.hints.map((hint) => ({
           id: hint.id,
           text: hint.text,
@@ -4320,29 +5013,68 @@ export function createAiReportAgent({
         while (true) {
           if (checkOperatorStop()) break;
           if (stopInfo) break;
-          const intent = graph.claimNextIntent(workerId);
-          if (!intent) {
-            const snap = graph.snapshot();
-            const hasOpen = snap.intents.some((item) => item.status === 'open');
-            const hasClaimed = snap.intents.some(
-              (item) => item.status === 'claimed'
+          if (tokenTotals.total >= effectiveTokenBudget) {
+            requestStop(
+              'token_budget',
+              `Token budget reached (${tokenTotals.total}/${effectiveTokenBudget} tokens).`
             );
-            if (hasOpen) {
-              continue;
-            }
-            if (hasClaimed) {
+            break;
+          }
+          // Hardcoded stage state machine: workers may only claim Intents
+          // from the active stage. The active stage advances deterministically
+          // only when its exit condition is met; stages are never skipped.
+          let intent = graph.claimNextIntent(workerId, { stage: activeStage });
+          if (!intent) {
+            const claimedInStage = (graph.peek().intents || []).some(
+              (item) =>
+                item.status === 'claimed' &&
+                (item.stage ?? activeStage) === activeStage
+            );
+            if (claimedInStage) {
               await delay(25);
               continue;
             }
-            if (!stopInfo) {
-              requestStop(
-                noConcreteLeadSeen ? 'no_concrete_lead' : 'goal_reached',
-                noConcreteLeadSeen
-                  ? 'No concrete lead (endpoint/path/token) remains to follow.'
-                  : 'All Intents completed; goal reached.'
-              );
+            // Dead-ended in the active stage: try the deterministic stage
+            // exit condition first (advance at most one stage, never skip).
+            if (advanceStageIfReady()) {
+              continue;
             }
-            break;
+            if (checkOperatorStop() || stopInfo) {
+              break;
+            }
+            if (tokenTotals.total >= effectiveTokenBudget) {
+              requestStop(
+                'token_budget',
+                `Token budget reached (${tokenTotals.total}/${effectiveTokenBudget} tokens).`
+              );
+              break;
+            }
+            if (totalToolCallsUsed >= effectiveMaxToolCalls) {
+              requestStop(
+                'token_budget',
+                Number.isFinite(effectiveMaxToolCalls)
+                  ? `Reached the global maximum of ${effectiveMaxToolCalls} tool call(s).`
+                  : 'Tool-call budget reached.'
+              );
+              break;
+            }
+            // Dead-end rule in every stage: deterministically create "another
+            // door" Intents FOR THE SAME STAGE from the per-stage playbook.
+            const createdDoors = createAnotherDoorIntents(activeStage);
+            if (createdDoors.length > 0) {
+              continue;
+            }
+            // Exhausted doors rotate to deeper variations; record the stage as
+            // exhausted so the exit condition (or final-stage looping) applies
+            // on the next pass.
+            if (!isFinalStage(activeStage)) {
+              exhaustedStages.add(activeStage);
+              if (advanceStageIfReady()) {
+                continue;
+              }
+            }
+            await delay(25);
+            continue;
           }
           workerState.status = 'working';
           workerState.currentIntentId = intent.id;
@@ -4372,15 +5104,6 @@ export function createAiReportAgent({
               limitNote = stopInfo.detail || `Stopped: ${stopInfo.reason}.`;
               break;
             }
-            if (totalIterations >= effectiveMaxRunIterations) {
-              limitNote = `Reached the hard run maximum of ${effectiveMaxRunIterations} iteration(s) before finishing intent ${intent.id}.`;
-              requestStop('iteration_limit', limitNote);
-              break;
-            }
-            if (intentIterations >= effectiveMaxIterations) {
-              limitNote = `Worker ${workerId} reached the maximum of ${effectiveMaxIterations} iteration(s) for intent ${intent.id}.`;
-              break;
-            }
             if (tokenTotals.total >= effectiveTokenBudget) {
               limitNote = `Token budget reached (${tokenTotals.total}/${effectiveTokenBudget} tokens) before finishing intent ${intent.id}.`;
               requestStop('token_budget', limitNote);
@@ -4391,6 +5114,7 @@ export function createAiReportAgent({
                 totalToolCallsUsed >= effectiveMaxToolCalls && Number.isFinite(effectiveMaxToolCalls)
                   ? `Reached the global maximum of ${effectiveMaxToolCalls} tool call(s) before finishing intent ${intent.id}.`
                   : `Tool-call budget reached before finishing intent ${intent.id}.`;
+              requestStop('token_budget', limitNote);
               break;
             }
             intentIterations += 1;
@@ -4517,6 +5241,7 @@ export function createAiReportAgent({
                 let completion = null;
                 let repeatBlocked = false;
                 let verifiedFacts = [];
+                let goalProved = false;
                 const callKey = repeatCallKey(slot.name, slot.args);
                 if (slot.args !== null && callKey !== null) {
                   const seenCount = (repeatCounts.get(callKey) ?? 0) + 1;
@@ -4537,6 +5262,8 @@ export function createAiReportAgent({
                     result = await executeHttpRequest(slot.args);
                   } else if (slot.name === 'session') {
                     result = executeSession(slot.args);
+                  } else if (slot.name === 'ligolo') {
+                    result = await executeLigolo(slot.args);
                   } else if (slot.name === 'verify_finding') {
                     result = await executeVerifyFinding(slot.args, intent.id);
                     if (result?.verified === true && result?.added === true) {
@@ -4572,6 +5299,16 @@ export function createAiReportAgent({
                     const outcome = executeCompleteIntent(slot.args, intent);
                     result = outcome.result ?? outcome;
                     completion = outcome.completion ?? null;
+                  } else if (slot.name === 'prove_goal') {
+                    const outcome = executeProveGoal(slot.args, intent);
+                    result = outcome.result ?? { error: outcome.error };
+                    if (outcome.goalProof) {
+                      goalProved = true;
+                      completion = {
+                        status: 'done',
+                        summary: outcome.goalProof.summary
+                      };
+                    }
                   } else {
                     result = {
                       error: `Unknown tool: ${slot.name || '(missing name)'}`
@@ -4636,6 +5373,7 @@ export function createAiReportAgent({
                   result,
                   factsAdded,
                   completion,
+                  goalProved,
                   serialized,
                   historyContent,
                   repeatBlocked,
@@ -4693,10 +5431,9 @@ export function createAiReportAgent({
                   primaryTitle !== '' ? ` (${primaryTitle})` : ''
                 }; chain continues in follow-up Intent.`;
               } else {
-                noConcreteLeadSeen = true;
                 summary = `Closed on verified Fact ${primaryId}${
                   primaryTitle !== '' ? ` (${primaryTitle})` : ''
-                }; no concrete lead (endpoint/path/token) in the finding, chain stops.`;
+                }; no concrete lead (endpoint/path/token) in the finding; exploration continues via another door.`;
               }
               graph.closeIntent(intent.id, {
                 summary,
@@ -4717,12 +5454,9 @@ export function createAiReportAgent({
               limitNote = Number.isFinite(effectiveMaxToolCalls)
                 ? `Reached the global maximum of ${effectiveMaxToolCalls} tool call(s) before finishing intent ${intent.id}.`
                 : `Tool-call budget reached before finishing intent ${intent.id}.`;
+              requestStop('token_budget', limitNote);
               break;
             }
-          }
-
-          if (intent.createdBy === 'engine-chain-probe' && !intentClosedByFact) {
-            noConcreteLeadSeen = true;
           }
 
           if (!intentCompletedByTool && !intentClosedByFact) {
@@ -4798,12 +5532,31 @@ export function createAiReportAgent({
     for (const workerId of workerIds) {
       graph.recordWorkerStart(workerId);
     }
-    await Promise.all(workerIds.map((workerId) => runWorker(workerId)));
+    try {
+      await Promise.all(workerIds.map((workerId) => runWorker(workerId)));
+    } finally {
+      cleanupLigolo();
+    }
 
     const finalGraph = graph.snapshot();
     const finalStats = graph.stats();
-    const stopReason = stopInfo?.reason ?? 'goal_reached';
-    const stopDetail = stopInfo?.detail ?? '';
+    const allowedStopReasons = new Set([
+      'goal_reached',
+      'token_budget',
+      'stopped_by_operator'
+    ]);
+    const stopReason =
+      stopInfo && allowedStopReasons.has(stopInfo.reason)
+        ? stopInfo.reason
+        : goalProof
+          ? 'goal_reached'
+          : 'token_budget';
+    const stopDetail =
+      stopInfo?.detail ??
+      (goalProof ? '' : 'Run ended before the goal was proven.');
+    if (!stopInfo) {
+      stopInfo = { reason: stopReason, detail: stopDetail };
+    }
     const intentSummaries = finalGraph.intents
       .map((intent) => (typeof intent.summary === 'string' ? intent.summary.trim() : ''))
       .filter((summary) => summary !== '');
@@ -4853,11 +5606,22 @@ export function createAiReportAgent({
       graph: finalGraph,
       intents: finalGraph.intents,
       hints: finalGraph.hints,
+      goal: effectiveGoal,
+      ...(goalProof ? { goalProof } : {}),
+      activeStage,
+      stageHistory: stageHistory.map((entry) => ({ ...entry })),
       aiTrace,
       telemetry: {
+        goal: effectiveGoal,
+        ...(goalProof ? { goalProof } : {}),
+        doorRound,
+        doorTotal,
         workers: effectiveWorkers,
         iterations: totalIterations,
         toolCalls: totalToolCallsUsed,
+        activeStage,
+        stageHistory: stageHistory.map((entry) => ({ ...entry })),
+        stages: [...STAGE_ORDER],
         facts: finalStats.facts,
         intents: finalStats.intents.total,
         hints: finalStats.hints,
@@ -4869,8 +5633,9 @@ export function createAiReportAgent({
           total: tokenTotals.total
         },
         tokenBudget: effectiveTokenBudget,
-        maxIterations: effectiveMaxIterations,
-        maxRunIterations: effectiveMaxRunIterations,
+        maxToolCalls: Number.isFinite(effectiveMaxToolCalls)
+          ? effectiveMaxToolCalls
+          : null,
         stopReason,
         ...(stopDetail !== '' ? { stopDetail } : {}),
         recon: {
@@ -4928,7 +5693,6 @@ export function createAiEngine({
   fetchImpl,
   endpoint,
   maxToolCalls,
-  maxIterations,
   tokenBudget,
   maxRepeatedCalls,
   maxHistoryChars,
@@ -4964,7 +5728,10 @@ export function createAiEngine({
   webChecksMaxChecks,
   webChecks = null,
   authDiff = null,
-  signal
+  goal,
+  signal,
+  spawnImpl,
+  ligoloRunDir
 } = {}) {
   const rawDiscoveryTimeout =
     timeoutMs ?? readEnvValue(env, 'REVENANT_AI_TIMEOUT_MS');
@@ -5004,7 +5771,6 @@ export function createAiEngine({
         fetchImpl,
         endpoint,
         maxToolCalls,
-        maxIterations,
         tokenBudget,
         maxRepeatedCalls,
         maxHistoryChars,
@@ -5035,7 +5801,12 @@ export function createAiEngine({
         webChecksMaxChecks,
         webChecks,
         authDiff,
-        signal
+        goal,
+        signal,
+        ...(typeof spawnImpl === 'function' ? { spawnImpl } : {}),
+        ...(typeof ligoloRunDir === 'string' && ligoloRunDir !== ''
+          ? { ligoloRunDir }
+          : {})
       });
     }
     return report;
@@ -5068,18 +5839,18 @@ export function createAiEngine({
         typeof rawTarget.url !== 'string' &&
         typeof rawTarget.origin !== 'string');
     if (isHostTarget) {
-      if (stepId === 'routes') {
+      if (stepId === 'routes' || stepId === 'recon') {
         return networkRoute(context);
       }
-      if (stepId === 'report') {
+      if (stepId === 'report' || stepId === 'proof') {
         return networkReport(context);
       }
       return fallback(context);
     }
-    if (stepId === 'routes') {
+    if (stepId === 'routes' || stepId === 'recon') {
       return discovery(context);
     }
-    if (stepId === 'report') {
+    if (stepId === 'report' || stepId === 'proof') {
       return getReportAgent()(context);
     }
     return fallback(context);

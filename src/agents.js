@@ -53,10 +53,10 @@ export function createDummyAgent({ delayMs = 0, networkReconAgent, networkReport
         typeof target.url !== 'string' &&
         typeof target.origin !== 'string');
     if (isHostTarget) {
-      if (stepId === 'routes') {
+      if (stepId === 'routes' || stepId === 'recon') {
         return networkRoute(context);
       }
-      if (stepId === 'report') {
+      if (stepId === 'report' || stepId === 'proof') {
         return networkReport(context);
       }
     }

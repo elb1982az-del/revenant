@@ -61,28 +61,28 @@ test('CLI web engine --insecure runs against local HTTPS fixture with real recon
     assert.equal(state.schema, 'revenant.state.v1');
     assert.equal(state.engine, 'web');
     assert.equal(state.status, 'completed');
-    assert.equal(Object.keys(state.steps).length, 8);
+    assert.equal(Object.keys(state.steps).length, 10);
     assert.ok(Object.values(state.steps).every((step) => step.status === 'completed'));
 
-    const routes = state.steps.routes;
+    const routes = state.steps.recon;
     assert.equal(routes.summary.includes('Recon'), true);
     assert.ok(routes.findings.length >= 4);
     assert.ok(routes.findings.every((finding) => finding.synthetic === false));
     assert.ok(routes.findings.every((finding) => finding.source === 'recon'));
     const routeKinds = new Set(routes.findings.map((finding) => finding.kind));
     for (const kind of ['rest', 'openapi', 'graphql', 'websocket', 'login']) {
-      assert.ok(routeKinds.has(kind), `routes should include ${kind}`);
+      assert.ok(routeKinds.has(kind), `recon should include ${kind}`);
     }
     assert.ok(
       routes.findings.every((finding) => new URL(finding.url).origin === fixture.url)
     );
 
-    const report = state.steps.report;
-    assert.deepEqual(report.findings, []);
-    assert.match(report.summary, /Collected \d+ prerequisite finding/);
+    const proof = state.steps.proof;
+    assert.deepEqual(proof.findings, []);
+    assert.match(proof.summary, /Collected \d+ prerequisite finding/);
     assert.equal(state.graph, null);
 
-    for (const stepId of ['scope', 'baseline', 'transport', 'auth', 'authz', 'input']) {
+    for (const stepId of ['auth', 'exploit', 'authz']) {
       const step = state.steps[stepId];
       assert.ok(step.findings.length >= 1, stepId);
       assert.ok(step.findings.every((finding) => finding.synthetic === true), stepId);
@@ -139,6 +139,7 @@ test('CLI web engine also runs the autonomous AI graph loop and merges findings 
       const toolMessages = body.messages.filter((message) => message.role === 'tool');
       if (toolMessages.length === 0) {
         return fakeResponse({
+          usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 },
           choices: [
             {
               message: {
@@ -162,6 +163,7 @@ test('CLI web engine also runs the autonomous AI graph loop and merges findings 
       const parsed = JSON.parse(toolMessages[toolMessages.length - 1].content);
       assert.equal(parsed.status, 200);
       return fakeResponse({
+        usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 },
         choices: [
           {
             message: {
@@ -188,12 +190,12 @@ test('CLI web engine also runs the autonomous AI graph loop and merges findings 
 
     const io = ioWithInput(
       'y\n',
-      { DEEPSEEK_API_KEY: 'test-key' },
+      { DEEPSEEK_API_KEY: 'test-key', REVENANT_AI_TOKEN_BUDGET: '250' },
       fetchImpl
     );
     // Keep the scripted model isolated from the deterministic web-checks /
     // access-control seeding passes that add extra verified Facts.
-    io.aiEngineOptions = { webChecks: false, authDiff: false };
+    io.aiEngineOptions = { webChecks: false, authDiff: false, workers: 1 };
     const code = await run(
       ['--engine', 'web', '--insecure', '--state', statePath, fixture.url],
       io
@@ -217,19 +219,19 @@ test('CLI web engine also runs the autonomous AI graph loop and merges findings 
     assert.equal(state.engine, 'web');
     assert.equal(state.status, 'completed');
 
-    const routes = state.steps.routes;
+    const routes = state.steps.recon;
     assert.ok(
       routes.findings.some(
         (finding) => finding.source === 'recon' && finding.synthetic === false
       )
     );
 
-    const report = state.steps.report;
+    const proof = state.steps.proof;
     assert.ok(state.graph && typeof state.graph === 'object');
     assert.equal(state.graph.schema, 'revenant.fact-intent-graph.v1');
-    assert.ok(report.summary.includes('AI report summary.'));
-    assert.ok(report.summary.includes('Collected'));
-    const aiFindings = report.findings.filter((finding) => finding.source === 'ai-verified');
+    assert.ok(proof.summary.includes('AI report summary.'));
+    assert.ok(proof.summary.includes('Collected'));
+    const aiFindings = proof.findings.filter((finding) => finding.source === 'ai-verified');
     assert.deepEqual(aiFindings, []);
   } finally {
     await fixture.close();

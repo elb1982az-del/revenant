@@ -66,14 +66,11 @@ function strictVerificationFixture() {
 
 function fixtureState() {
   const plan = [
-    'scope',
-    'baseline',
-    'routes',
-    'transport',
+    'recon',
     'auth',
+    'exploit',
     'authz',
-    'input',
-    'report'
+    'proof'
   ].map((id) => ({ id, status: 'completed', dependsOn: [] }));
   const steps = {};
   for (const id of plan.map((step) => step.id)) {
@@ -400,22 +397,19 @@ test('dashboard derives operators and severity counts from actual state', () => 
 
   const activeOperators = computeOperators({
     steps: {
-      scope: { status: 'completed' },
-      baseline: { status: 'completed' },
-      routes: { status: 'running' },
-      transport: { status: 'pending' },
-      auth: { status: 'pending' },
+      recon: { status: 'completed' },
+      auth: { status: 'running' },
+      exploit: { status: 'pending' },
       authz: { status: 'pending' },
-      input: { status: 'pending' },
-      report: { status: 'pending' }
+      proof: { status: 'pending' }
     }
   });
   const recon = activeOperators.find((operator) => operator.name === 'Recon');
   const scanner = activeOperators.find((operator) => operator.name === 'Scanner');
-  assert.equal(recon.status, 'active');
-  assert.equal(recon.progress, 0);
+  assert.equal(recon.status, 'done');
+  assert.equal(recon.progress, 100);
   assert.equal(scanner.status, 'active');
-  assert.equal(scanner.progress, 33);
+  assert.equal(scanner.progress, 50);
 
   const summary = computeFindingsSummary(state.findings);
   assert.deepEqual(summary.counts, {
@@ -449,7 +443,7 @@ test('dashboard derives operators and severity counts from actual state', () => 
   assert.match(text, /\|\s*Total\s*\|\s*5\s*\|/);
   assert.match(text, /Verified: 2 finding\(s\)/);
   assert.match(text, /Info fixture finding/);
-  assert.match(text, /report: completed/);
+  assert.match(text, /proof: completed/);
 });
 
 test('dashboard compact color layout stays within width 40 and includes key fields', () => {

@@ -125,6 +125,21 @@ function normalizeAgentResult(result, stepId) {
   ) {
     telemetry = { ...result.telemetry };
   }
+  let goalProof;
+  if (
+    result.goalProof !== undefined &&
+    result.goalProof !== null &&
+    typeof result.goalProof === 'object' &&
+    !Array.isArray(result.goalProof)
+  ) {
+    goalProof = JSON.parse(JSON.stringify(result.goalProof));
+  }
+  const goal =
+    typeof result.goal === 'string' && result.goal.trim() !== ''
+      ? result.goal.trim()
+      : typeof telemetry?.goal === 'string' && telemetry.goal.trim() !== ''
+        ? telemetry.goal.trim()
+        : undefined;
 
   if (graph && Array.isArray(graph.facts)) {
     for (const fact of graph.facts) {
@@ -157,7 +172,9 @@ function normalizeAgentResult(result, stepId) {
     ...(graph !== undefined ? { graph } : {}),
     verifications,
     ...(aiTrace !== undefined ? { aiTrace } : {}),
-    ...(telemetry !== undefined ? { telemetry } : {})
+    ...(telemetry !== undefined ? { telemetry } : {}),
+    ...(goal !== undefined ? { goal } : {}),
+    ...(goalProof !== undefined ? { goalProof } : {})
   };
 }
 
@@ -213,6 +230,7 @@ export async function runDispatcher({
   statePath = DEFAULT_STATE_PATH,
   concurrency,
   engine = 'dummy',
+  goal,
   now,
   onEvent
 } = {}) {
@@ -251,6 +269,7 @@ export async function runDispatcher({
     runId: randomUUID(),
     target: snapshotTarget(target),
     engine,
+    ...(typeof goal === 'string' && goal.trim() !== '' ? { goal: goal.trim() } : {}),
     concurrency: maxConcurrency,
     createdAt,
     updatedAt: createdAt,
@@ -265,6 +284,7 @@ export async function runDispatcher({
     steps: {},
     findings: [],
     graph: null,
+    goalProof: null,
     verifications: [],
     events: [],
     aiTrace: [],
@@ -401,6 +421,7 @@ export async function runDispatcher({
         title: step.title,
         description: step.description
       },
+      ...(state.goal ? { goal: state.goal } : {}),
       prerequisites
     };
   }
@@ -463,6 +484,12 @@ export async function runDispatcher({
         if (normalized.telemetry !== undefined) {
           stepState.telemetry = { ...normalized.telemetry };
           state.aiTelemetry = { ...normalized.telemetry, stepId };
+        }
+        if (normalized.goal !== undefined && !state.goal) {
+          state.goal = normalized.goal;
+        }
+        if (normalized.goalProof !== undefined) {
+          state.goalProof = JSON.parse(JSON.stringify(normalized.goalProof));
         }
         stepState.error = null;
         setPlanStepStatus(stepId, 'completed');

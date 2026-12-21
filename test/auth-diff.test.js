@@ -41,7 +41,8 @@ function fakeCompletionResponse(summary = 'Done.') {
           ]
         }
       }
-    ]
+    ],
+    usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 }
   };
   return {
     ok: true,
@@ -312,7 +313,7 @@ test('AI engine auth-diff pass seeds only engine-authdiff intents and never thro
       },
       httpRequestImpl: rawRequestNoRedirect,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const result = await agent(webContext(server.url));
     assert.ok(seededGraph);
@@ -344,7 +345,7 @@ test('AI engine auth-diff pass skips empty jar and survives a failing implementa
       cookieJar: createCookieJar(),
       httpRequestImpl: rawRequestNoRedirect,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const skipped = await agent(webContext(server.url));
     assert.equal(skipped.telemetry.authDiff.skipped, 'empty_cookie_jar');
@@ -364,7 +365,7 @@ test('AI engine auth-diff pass skips empty jar and survives a failing implementa
       },
       httpRequestImpl: rawRequestNoRedirect,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const result = await failing(webContext(server.url));
     assert.equal(result.telemetry.authDiff.error, 'cookie jar exploded');

@@ -55,18 +55,18 @@ export function createWebEngine({
   return async function webEngineAgent(context) {
     const stepId = context?.step?.id;
     if (isHostTarget(context?.target)) {
-      if (stepId === 'routes') {
+      if (stepId === 'routes' || stepId === 'recon') {
         return networkRoute(context);
       }
-      if (stepId === 'report') {
+      if (stepId === 'report' || stepId === 'proof') {
         return networkReport(context);
       }
       return fallback(context);
     }
-    if (stepId === 'routes') {
+    if (stepId === 'routes' || stepId === 'recon') {
       return recon(context);
     }
-    if (stepId === 'report') {
+    if (stepId === 'report' || stepId === 'proof') {
       return analysis(context);
     }
     return fallback(context);

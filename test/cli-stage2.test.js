@@ -103,8 +103,8 @@ test('CLI approval with --engine dummy --state writes state, prints path and fin
 
   assert.equal(code, 0);
   assert.match(io.out(), /Approved/);
-  assert.match(io.out(), /Started: scope/);
-  assert.match(io.out(), /Completed: report/);
+  assert.match(io.out(), /Started: recon/);
+  assert.match(io.out(), /Completed: c2/);
   assert.match(io.out(), /Findings:/);
   assert.ok(io.out().includes(statePath));
 
@@ -113,8 +113,8 @@ test('CLI approval with --engine dummy --state writes state, prints path and fin
   assert.equal(state.concurrency, 4);
   assert.equal(state.engine, 'dummy');
   assert.equal(state.status, 'completed');
-  assert.equal(Object.keys(state.steps).length, 8);
-  assert.ok(state.findings.length >= 8);
+  assert.equal(Object.keys(state.steps).length, 10);
+  assert.ok(state.findings.length >= 10);
   assert.ok(io.out().includes(state.findings[0].title));
   assert.equal(io.err(), '');
 });

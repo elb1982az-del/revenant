@@ -257,8 +257,17 @@ test('AI report agent runs the shared graph worker with strict verification agai
         );
       }
       if (fetchCalls.length === 2) {
+        const context = JSON.parse(
+          body.messages.find((message) => message.role === 'user').content
+        );
         return fakeResponse(
-          toolCallMessage([completeCall('Confirmed SQL injection via two raw requests.')])
+          toolCallMessage([
+            call('prove_goal', {
+              goal: context.goal,
+              summary: 'Confirmed SQL injection via two raw requests.',
+              factIds: context.facts.map((fact) => fact.id)
+            })
+          ])
         );
       }
       throw new Error('unexpected extra model call');
@@ -296,7 +305,7 @@ test('AI report agent runs the shared graph worker with strict verification agai
     );
 
     assert.equal(fetchCalls.length, 2);
-    assert.equal(result.telemetry.stopReason, 'no_concrete_lead');
+    assert.equal(result.telemetry.stopReason, 'goal_reached');
     const probeContext = JSON.parse(
       fetchCalls[1].messages.find((message) => message.role === 'user').content
     );
@@ -379,16 +388,13 @@ test('AI report agent defaults to unlimited operational limits and supports over
     return { status: 200, headers: {}, body: 'ok' };
   };
   let callCount = 0;
+  const usage = { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 };
   const fetchImpl = async () => {
     callCount += 1;
     if (callCount === 1) {
-      return fakeResponse({
-        payload: toolCallMessage([httpCall('https://example.test/')])
-      });
+      return fakeResponse({ ...toolCallMessage([httpCall('https://example.test/')]), usage });
     }
-    return fakeResponse({
-      payload: toolCallMessage([completeCall('Done.')])
-    });
+    return fakeResponse({ ...toolCallMessage([completeCall('Done.')]), usage });
   };
 
   const agent = createAiReportAgent({
@@ -397,7 +403,7 @@ test('AI report agent defaults to unlimited operational limits and supports over
     httpRequestImpl,
     workers: 1,
     listKaliAdaptersImpl: async () => [],
-    env: {}
+    env: { REVENANT_AI_TOKEN_BUDGET: '150' }
   });
   await agent(webContext('https://example.test'));
   assert.equal(captured.length, 1);
@@ -413,18 +419,15 @@ test('AI report agent defaults to unlimited operational limits and supports over
       REVENANT_AI_TIMEOUT_MS: '12345',
       REVENANT_AI_MAX_RESPONSE_BYTES: '999999',
       REVENANT_AI_MAX_BODY_BYTES: '22222',
-      REVENANT_AI_MAX_REDIRECTS: '3'
+      REVENANT_AI_MAX_REDIRECTS: '3',
+      REVENANT_AI_TOKEN_BUDGET: '150'
     },
     fetchImpl: async () => {
       envCallCount += 1;
       if (envCallCount === 1) {
-        return fakeResponse({
-          payload: toolCallMessage([httpCall('https://example.test/')])
-        });
+        return fakeResponse({ ...toolCallMessage([httpCall('https://example.test/')]), usage });
       }
-      return fakeResponse({
-        payload: toolCallMessage([completeCall('Done.')])
-      });
+      return fakeResponse({ ...toolCallMessage([completeCall('Done.')]), usage });
     },
     httpRequestImpl,
     workers: 1,
@@ -570,7 +573,8 @@ test('CLI default engine is ai, --engine deepseek runs the graph loop, and missi
     assert.equal(defaultState.engine, 'ai');
     assert.equal(defaultState.status, 'completed');
     assert.ok(defaultState.graph.facts.length >= 1);
-    const aiFindings = defaultState.steps.report.findings.filter(
+    const aiStepId = defaultState.steps.proof ? 'proof' : 'report';
+    const aiFindings = defaultState.steps[aiStepId].findings.filter(
       (finding) => finding.source === 'ai-verified'
     );
     assert.ok(aiFindings.length >= 1);
@@ -629,18 +633,20 @@ test('AI graph tool calls run concurrently, preserve result ordering, redact tra
     };
   };
   let fetchCalls = 0;
+  const usage = { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 };
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
     fetchCalls += 1;
     if (fetchCalls === 1) {
       return fakeResponse({
-        payload: toolCallMessage([
+        ...toolCallMessage([
           httpCall('/slow?password=supersecret', {
             method: 'GET',
             headers: { Authorization: 'Bearer topsecret-token' }
           }, 'call_slow'),
           httpCall('/fast', { method: 'GET' }, 'call_fast')
-        ])
+        ]),
+        usage
       });
     }
     const toolMessages = body.messages.filter((message) => message.role === 'tool');
@@ -653,9 +659,7 @@ test('AI graph tool calls run concurrently, preserve result ordering, redact tra
       toolMessages.map((message) => JSON.parse(message.content).body.includes('/slow')),
       [true, false]
     );
-    return fakeResponse({
-      payload: toolCallMessage([completeCall('Parallel probes completed.')])
-    });
+    return fakeResponse({ ...toolCallMessage([completeCall('Parallel probes completed.')]), usage });
   };
 
   const agent = createAiReportAgent({
@@ -663,6 +667,8 @@ test('AI graph tool calls run concurrently, preserve result ordering, redact tra
     fetchImpl,
     httpRequestImpl,
     toolConcurrency: 2,
+    tokenBudget: 150,
+    maxToolCalls: 3,
     workers: 1,
     listKaliAdaptersImpl: async () => [],
     env: {}
@@ -698,13 +704,12 @@ test('AI graph tool calls run concurrently, preserve result ordering, redact tra
         const calls = Array.from({ length: 110 }, (_, index) =>
           httpCall(`https://example.test/${index}`, {}, `call_${index}`)
         );
-        return fakeResponse({ payload: toolCallMessage(calls) });
+        return fakeResponse({ ...toolCallMessage(calls), usage });
       }
-      return fakeResponse({
-        payload: toolCallMessage([completeCall('Many calls done.')])
-      });
+      return fakeResponse({ ...toolCallMessage([completeCall('Many calls done.')]), usage });
     },
     httpRequestImpl: async () => ({ status: 200, headers: {}, body: 'ok' }),
+    tokenBudget: 150,
     workers: 1,
     listKaliAdaptersImpl: async () => [],
     env: {}

@@ -47,52 +47,59 @@ test('generatePlan is deterministic and includes target and required coverage', 
   assert.match(first, /no requests/i);
 
   const numbered = first.match(/^\d+\. /gm) ?? [];
-  assert.ok(numbered.length >= 7, `expected at least 7 numbered steps, got ${numbered.length}`);
+  assert.equal(numbered.length, 10, `expected 10 numbered steps, got ${numbered.length}`);
 
   for (const topic of [
-    /scope and authorization/i,
-    /baseline and technology/i,
-    /route and asset inventory/i,
-    /transport and browser security/i,
-    /authentication and session/i,
-    /authorization boundary/i,
-    /input handling/i,
-    /findings and reporting/i
+    /recon — attack surface/i,
+    /auth — get in/i,
+    /exploitation — prove impact/i,
+    /authz escalation — reach higher privilege/i,
+    /proof of goal/i,
+    /persistence — maintain access/i,
+    /privilege escalation — host and os root/i,
+    /lateral movement — pivoting/i,
+    /exfiltration — bounded data extraction/i,
+    /command & control — ligolo-ng/i
   ]) {
     assert.match(first, topic);
   }
 
   const expectedLines = [
-    '1. Scope and authorization confirmation: verify written authorization, define the in-scope hosts and paths, and confirm testing windows and exclusions before any future action.',
-    '2. Baseline and technology review: document the observed application entry points and compare stated technologies against the agreed scope.',
-    '3. Route and asset inventory: map in-scope pages, routes, and referenced assets into a review checklist.',
-    '4. Transport and browser security review: examine HTTPS usage, security headers, cookie flags, and browser-facing protections.',
-    '5. Authentication and session review: review login flows, session management, logout behavior, and credential handling requirements.',
-    '6. Authorization boundary review: plan checks for role and permission separation and for access to objects outside the intended context.',
-    '7. Input handling review: plan checks for validation, encoding, and safe handling of untrusted input across request and response surfaces.',
-    '8. Findings and reporting: consolidate observations, assign severity, document evidence, and prepare remediation guidance.'
+    '1. Recon — attack surface: find the surface: map endpoints, APIs, and login entry points before any exploitation.',
+    '2. Auth — get in: get in: bypass login, attack JWT/session weaknesses, and test default or weak credentials.',
+    '3. Exploitation — prove impact: actually exploit what was found (SQLi, XSS, RCE, SSTI, command injection, file upload, path traversal) to prove real impact and get further access.',
+    '4. Authz escalation — reach higher privilege: use exploit results to reach higher privilege through IDOR, admin endpoints, and role escalation.',
+    '5. Proof of goal — verify the objective with evidence, then stop: demonstrate the objective with a verified Fact, record the goal proof, and then stop.',
+    '6. Persistence — maintain access: maintain access through a webshell or backdoor, cron/startup/service persistence, account creation, SSH keys, or token/session persistence.',
+    '7. Privilege escalation — host and OS root: escalate privilege on the host/OS with SUID/sudo checks, kernel and service misconfigurations, credential reuse, and token stealing.',
+    '8. Lateral movement — pivoting: discover internal ports and routes, pivot via a ligolo-ng tunnel, and reuse credentials across hosts.',
+    '9. Exfiltration — bounded data extraction: extract bounded data through verified access, confirm blind/out-of-band channels, and exfiltrate over the tunnel.',
+    '10. Command & control — ligolo-ng: establish command and control with a ligolo-ng proxy/agent tunnel, a listener, and session control.'
   ];
   for (const line of expectedLines) {
     assert.ok(first.includes(line), `missing line: ${line}`);
   }
 });
 
-test('structured plan has eight stages with expected dependency graph and fresh copies', () => {
+test('structured plan has ten stages with expected dependency graph and fresh copies', () => {
   const plan = getStructuredPlan();
-  assert.equal(plan.length, 8);
+  assert.equal(plan.length, 10);
   const byId = new Map(plan.map((step) => [step.id, step]));
 
-  assert.deepEqual(byId.get('scope').dependsOn, []);
-  assert.deepEqual(byId.get('baseline').dependsOn, ['scope']);
-  assert.deepEqual(byId.get('routes').dependsOn, ['baseline']);
-  assert.deepEqual(byId.get('transport').dependsOn, ['baseline']);
-  assert.deepEqual(byId.get('auth').dependsOn, ['baseline']);
-  assert.deepEqual(byId.get('authz').dependsOn, ['auth']);
-  assert.deepEqual(byId.get('input').dependsOn, ['routes']);
   assert.deepEqual(
-    [...byId.get('report').dependsOn].sort(),
-    ['auth', 'authz', 'baseline', 'input', 'routes', 'scope', 'transport']
+    plan.map((step) => step.id),
+    ['recon', 'auth', 'exploit', 'authz', 'proof', 'persistence', 'privesc', 'lateral', 'exfil', 'c2']
   );
+  assert.deepEqual(byId.get('recon').dependsOn, []);
+  assert.deepEqual(byId.get('auth').dependsOn, ['recon']);
+  assert.deepEqual(byId.get('exploit').dependsOn, ['auth']);
+  assert.deepEqual(byId.get('authz').dependsOn, ['exploit']);
+  assert.deepEqual(byId.get('proof').dependsOn, ['authz']);
+  assert.deepEqual(byId.get('persistence').dependsOn, ['proof']);
+  assert.deepEqual(byId.get('privesc').dependsOn, ['persistence']);
+  assert.deepEqual(byId.get('lateral').dependsOn, ['privesc']);
+  assert.deepEqual(byId.get('exfil').dependsOn, ['lateral']);
+  assert.deepEqual(byId.get('c2').dependsOn, ['exfil']);
 
   for (const step of plan) {
     assert.equal(typeof step.id, 'string');
@@ -111,11 +118,16 @@ test('structured plan has eight stages with expected dependency graph and fresh 
 test('buildWaves returns the required independent waves', () => {
   const waves = buildWaves(getStructuredPlan());
   assert.deepEqual(waves, [
-    ['scope'],
-    ['baseline'],
-    ['routes', 'transport', 'auth'],
-    ['input', 'authz'],
-    ['report']
+    ['recon'],
+    ['auth'],
+    ['exploit'],
+    ['authz'],
+    ['proof'],
+    ['persistence'],
+    ['privesc'],
+    ['lateral'],
+    ['exfil'],
+    ['c2']
   ]);
 });
 

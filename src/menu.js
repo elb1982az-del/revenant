@@ -29,26 +29,26 @@ export const MENU_CHOICES = Object.freeze([
 // steps are intentional: each archetype derives its own progress from the
 // operation steps it owns.
 export const OPERATORS = Object.freeze([
-  Object.freeze({ name: 'Recon', phase: 'Reconnaissance', steps: ['routes'] }),
+  Object.freeze({ name: 'Recon', phase: 'Reconnaissance', steps: ['recon'] }),
   Object.freeze({
     name: 'Scanner',
     phase: 'Discovery',
-    steps: ['baseline', 'transport', 'input']
+    steps: ['recon', 'auth']
   }),
-  Object.freeze({ name: 'Exploiter', phase: 'Initial Access', steps: ['auth'] }),
+  Object.freeze({ name: 'Exploiter', phase: 'Initial Access', steps: ['exploit'] }),
   Object.freeze({ name: 'Infiltrator', phase: 'Lateral Movement', steps: ['authz'] }),
   Object.freeze({
     name: 'Exfiltrator',
     phase: 'Exfiltration',
-    steps: ['input', 'routes']
+    steps: ['exploit']
   }),
-  Object.freeze({ name: 'Ghost', phase: 'Persistence', steps: ['scope'] }),
+  Object.freeze({ name: 'Ghost', phase: 'Persistence', steps: ['auth'] }),
   Object.freeze({
     name: 'Coordinator',
     phase: 'C2',
-    steps: ['scope', 'baseline']
+    steps: ['recon', 'auth']
   }),
-  Object.freeze({ name: 'Analyst', phase: 'Reporting', steps: ['report'] })
+  Object.freeze({ name: 'Analyst', phase: 'Reporting', steps: ['proof'] })
 ]);
 
 const ENGINE_NAMES = new Set(['ai', 'deepseek', 'dummy', 'web', 'exploit', 'scan']);

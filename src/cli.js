@@ -24,7 +24,7 @@ import { createDummyAgent } from './agents.js';
 import { createWebEngine } from './web/engine.js';
 import { createExploitEngine } from './web/exploit-engine.js';
 import { createScanEngine } from './web/scan-engine.js';
-import { createAiEngine } from './web/ai-engine.js';
+import { createAiEngine, DEFAULT_GOAL } from './web/ai-engine.js';
 import { isLoopbackTarget } from './web/exploit.js';
 import { formatPlainEnglishResults } from './web/plain-english.js';
 import { DEFAULT_STATE_PATH, runDispatcher } from './dispatcher.js';
@@ -97,6 +97,7 @@ export const USAGE = [
   '  --concurrency <n>     Parallel step limit, 1..8 (default: 3)',
   '  --workers <n>         Parallel AI graph workers, 1..8 (default: concurrency, else 3)',
   '  --hint <text>         Operator guidance hint for the AI graph (repeatable)',
+  '  --goal <objective>    Engagement goal the AI proves with verified Facts and prove_goal',
   '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, scan, or test-live)',
   '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
   '  --width <n>           Dashboard width override, 32..120 (default: terminal width)',
@@ -112,9 +113,10 @@ export const USAGE = [
   '',
   'Hints are operator guidance stored in the shared Fact-Intent Graph; workers read',
   'the graph, discover installed Kali arsenal tools at runtime, and add only',
-  'strictly verified Facts. --workers sets parallel graph workers; --concurrency',
-  'sets dispatcher step concurrency. If --workers is omitted, concurrency (or 3)',
-  'is used for AI workers.',
+  'strictly verified Facts. --goal sets the engagement objective (default:',
+  `"${DEFAULT_GOAL}"); workers prove it by calling prove_goal with verified Fact IDs.`,
+  '--workers sets parallel graph workers; --concurrency sets dispatcher step',
+  'concurrency. If --workers is omitted, concurrency (or 3) is used for AI workers.',
   '',
   'Host/network targets (hostname, IPv4/IPv6, optional port, or CIDR) run DNS',
   'recon and a quick nmap scan on the routes step and a plain-English summary on',
@@ -144,6 +146,7 @@ function parseArguments(argv) {
   let concurrency = 3;
   let workers = null;
   let hints = [];
+  let goal = DEFAULT_GOAL;
   let insecure = false;
   let targetArg = null;
 
@@ -250,6 +253,24 @@ function parseArguments(argv) {
       continue;
     }
 
+    if (arg.startsWith('--goal')) {
+      const inline = arg.startsWith('--goal=') ? arg.slice('--goal='.length) : undefined;
+      if (arg !== '--goal' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--goal', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      const parsedGoal = result.value.trim();
+      if (parsedGoal === '') {
+        return { error: 'option --goal requires a non-empty value.' };
+      }
+      goal = parsedGoal;
+      continue;
+    }
+
     if (arg.startsWith('--workers')) {
       const inline = arg.startsWith('--workers=') ? arg.slice('--workers='.length) : undefined;
       if (arg !== '--workers' && inline === undefined) {
@@ -316,6 +337,7 @@ function parseArguments(argv) {
       concurrency,
       workers: workers ?? concurrency,
       hints,
+      goal,
       insecure,
       targetArg
     }
@@ -1078,7 +1100,7 @@ function mergeAgentResults(deterministicResult, aiResult) {
 function createHybridAgent(deterministicAgent, aiAgent) {
   return async function hybridAgent(context) {
     const deterministicResult = await deterministicAgent(context);
-    if (context?.step?.id !== 'report') {
+    if (context?.step?.id !== 'report' && context?.step?.id !== 'proof') {
       return deterministicResult;
     }
     try {
@@ -1340,6 +1362,7 @@ export async function run(argv, io = {}) {
     concurrency,
     workers,
     hints,
+    goal,
     insecure,
     targetArg
   } = parsedArgs.options;
@@ -1379,6 +1402,7 @@ export async function run(argv, io = {}) {
   } else {
     stdout.write('Hints (0): none\n');
   }
+  stdout.write(`Goal: ${goal}\n`);
   stdout.write(`AI workers: ${workers} (parallel fact-intent graph)\n\n`);
 
   const prompts = createPromptReader({ stdin, stdout });
@@ -1454,6 +1478,7 @@ export async function run(argv, io = {}) {
                 fetchImpl: io.fetchImpl ?? io.fetch,
                 env,
                 hints,
+                goal,
                 workers,
                 concurrency,
                 ...(typeof io.execFileImpl === 'function'
@@ -1490,6 +1515,7 @@ export async function run(argv, io = {}) {
           fetchImpl: io.fetchImpl ?? io.fetch,
           env,
           hints,
+          goal,
           workers,
           concurrency,
           ...(typeof io.execFileImpl === 'function'
@@ -1548,6 +1574,7 @@ export async function run(argv, io = {}) {
       statePath: workingStatePath,
       concurrency,
       engine,
+      goal,
       onEvent: (event) => {
         const line = progressLine(event);
         if (line) {

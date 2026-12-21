@@ -303,22 +303,23 @@ test('AI report agent runs deterministic recon before workers and workers claim 
             context.reconNotes.csrfInputs.length >= 1
         );
       }
-      return fakeResponse(
-        toolCallMessage([
+      return fakeResponse({
+        ...toolCallMessage([
           call(
             'complete_intent',
             { status: 'done', summary: 'Checked seeded route.' },
             `call_complete_${seenIntents.length}`
           )
-        ])
-      );
+        ]),
+        usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 }
+      });
     };
     const agent = createAiReportAgent({
       apiKey: 'test-key',
       fetchImpl,
       workers: 1,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '350' }
     });
     const result = await agent({
       target: { url: `${server.url}/`, origin: server.url },
@@ -329,17 +330,30 @@ test('AI report agent runs deterministic recon before workers and workers claim 
       seenIntents.length >= 2,
       `workers must claim seeded intents, saw ${seenIntents.length}`
     );
-    assert.ok(seenIntents.every((intent) => intent.createdBy === 'engine-recon'));
+    const seededSeen = seenIntents.filter(
+      (intent) => intent.createdBy === 'engine-recon'
+    );
+    assert.ok(seededSeen.length >= 2);
+    assert.equal(
+      seenIntents.some((intent) => intent.createdBy === 'engine'),
+      false,
+      'seeded intents replace the generic initial exploration intent'
+    );
+    // Seeded recon intents are claimed first; after they are exhausted the
+    // engine continues with another-door intents rather than stopping.
+    const seededPrefix = result.graph.intents.filter(
+      (intent) => intent.createdBy === 'engine-recon'
+    );
+    assert.ok(seededPrefix.length >= 2);
+    assert.ok(
+      result.graph.intents
+        .slice(0, seededPrefix.length)
+        .every((intent) => intent.createdBy === 'engine-recon')
+    );
     assert.ok(result.telemetry.recon.requests > 0);
     assert.ok(result.telemetry.recon.seededIntents >= 2);
     assert.ok(result.telemetry.recon.bundles >= 1);
     assert.ok(result.aiTrace.some((entry) => entry.type === 'recon_seed_note'));
-    assert.equal(
-      result.intents.some((intent) => intent.createdBy === 'engine'),
-      false,
-      'seeded intents replace the generic initial exploration intent'
-    );
-    assert.ok(result.intents.every((intent) => intent.createdBy === 'engine-recon'));
   } finally {
     await server.close();
   }

@@ -138,7 +138,8 @@ function fakeCompletionResponse(summary = 'Done.') {
           ]
         }
       }
-    ]
+    ],
+    usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 }
   };
   return {
     ok: true,
@@ -227,7 +228,7 @@ test('AI engine verifies web-check candidates into engine-webcheck Facts', async
       authDiff: false,
       webChecks: true,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const result = await agent(webContext(server.url));
     assert.equal(modelCalls, 1);
@@ -296,7 +297,7 @@ test('AI engine clean server yields zero web-check Facts and no unverified notes
       authDiff: false,
       webChecks: true,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const result = await agent(webContext(server.url));
     assert.equal(result.findings.length, 0);
@@ -551,7 +552,7 @@ test('seedReconIntents runs OpenAPI/GraphQL seeding; engine auth-diff wiring tol
       webChecks: true,
       httpRequestImpl: rawRequest,
       listKaliAdaptersImpl: async () => [],
-      env: {}
+      env: { REVENANT_AI_TOKEN_BUDGET: '50' }
     });
     const result = await agent(webContext(server.url));
     assert.equal(result.findings.length, 0);
