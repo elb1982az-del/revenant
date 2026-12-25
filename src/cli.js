@@ -37,6 +37,13 @@ import {
   runKaliAdapter,
   toolPlanLines
 } from './tools/kali-adapters.js';
+import {
+  ScopeError,
+  assertTargetInScope,
+  loadScopeFile
+} from './scope.js';
+import { toSarif, toEvidenceJson } from './export.js';
+import { runDemo } from './web/demo-command.js';
 
 export const ENGINE_ALIASES = new Set([
   'ai',
@@ -54,6 +61,8 @@ export const USAGE = [
   '       revenant status [--state <path>] [--width <n>]',
   '       revenant dashboard --once [--state <path>] [--width <n>]',
   '       revenant report <state.json> [--out <file.html>]',
+  '       revenant demo [--scope <file>] [--out-dir <dir>]',
+  '       revenant export <state.json> [--sarif <path>] [--json <path>] [--out-dir <dir>]',
   '       revenant test-live <url> [--insecure]',
   '       revenant tools <target> [--tool <name[,name]>] [--timeout <ms>]',
   '       revenant install [--dry-run]',
@@ -72,6 +81,9 @@ export const USAGE = [
   '  revenant dummy 192.0.2.0/29',
   '  revenant exploit --insecure https://example.test',
   '  revenant menu',
+  '  revenant demo',
+  '  revenant export state/revenant-state.json --out-dir demo-out',
+  '  revenant --scope examples/scope.demo.json https://example.test',
   '  revenant status --state /tmp/revenant-state.json',
   '  revenant report state/revenant-state.json --out report.html',
   '  revenant test-live https://example.test',
@@ -88,6 +100,8 @@ export const USAGE = [
   '  dashboard      Interactive menu, or --once for a one-shot status dashboard',
   '  status         One-shot management dashboard for a state file or active op',
   '  report         Render a self-contained HTML report from a state JSON file',
+  '  demo           Run the bundled 127.0.0.1 demo lab end-to-end (16 strict checks)',
+  '  export         Write SARIF 2.1.0 + JSON evidence exports from a state JSON file',
   '  test-live      Run the live test suite against an authorized target URL',
   '  tools          Plan + approve + run Kali tool adapters (strict two-run evidence)',
   '',
@@ -99,7 +113,11 @@ export const USAGE = [
   '  --hint <text>         Operator guidance hint for the AI graph (repeatable)',
   '  --goal <objective>    Engagement goal the AI proves with verified Facts and prove_goal',
   '  --insecure            Allow self-signed TLS (ai, deepseek, web, exploit, scan, or test-live)',
+  '  --scope <file>        Engagement scope file (validated before approval/network/LLM/tool)',
   '  --out <file.html>     Output path for the report command (default: revenant-report.html)',
+  '  --sarif <path>        SARIF output path for the export command',
+  '  --json <path>         JSON evidence output path for the export command',
+  '  --out-dir <dir>       Output directory for export (default names revenant.sarif / evidence.json)',
   '  --width <n>           Dashboard width override, 32..120 (default: terminal width)',
   '  --help                Show this help message and exit',
   '  --version             Show the version and exit',
@@ -148,6 +166,7 @@ function parseArguments(argv) {
   let hints = [];
   let goal = DEFAULT_GOAL;
   let insecure = false;
+  let scopePath = null;
   let targetArg = null;
 
   const requireValue = (name, index, inlineValue) => {
@@ -301,6 +320,20 @@ function parseArguments(argv) {
       continue;
     }
 
+    if (arg.startsWith('--scope')) {
+      const inline = arg.startsWith('--scope=') ? arg.slice('--scope='.length) : undefined;
+      if (arg !== '--scope' && inline === undefined) {
+        return { error: `unknown option: ${arg}` };
+      }
+      const result = requireValue('--scope', index, inline);
+      if (result.error) {
+        return result;
+      }
+      index = result.nextIndex;
+      scopePath = result.value;
+      continue;
+    }
+
     if (arg.startsWith('-')) {
       return { error: `unknown option: ${arg}` };
     }
@@ -339,6 +372,7 @@ function parseArguments(argv) {
       hints,
       goal,
       insecure,
+      scopePath,
       targetArg
     }
   };
@@ -737,6 +771,182 @@ async function runReport(argv, io) {
   }
 
   stdout.write(`HTML report written to: ${outPath}\n`);
+  return 0;
+}
+
+function parseExportArguments(argv) {
+  let stateArg = null;
+  let sarifPath = null;
+  let jsonPath = null;
+  let outDir = null;
+  let help = false;
+  const requireValue = (name, index, inlineValue) => {
+    if (inlineValue !== undefined) {
+      if (inlineValue === '') return { error: `option ${name} requires a value.` };
+      return { value: inlineValue, nextIndex: index };
+    }
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('-')) {
+      return { error: `option ${name} requires a value.` };
+    }
+    return { value: next, nextIndex: index + 1 };
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg.startsWith('--sarif')) {
+      const inline = arg.startsWith('--sarif=') ? arg.slice('--sarif='.length) : undefined;
+      if (arg !== '--sarif' && inline === undefined) return { error: `unknown option: ${arg}` };
+      const result = requireValue('--sarif', index, inline);
+      if (result.error) return result;
+      index = result.nextIndex;
+      sarifPath = result.value;
+      continue;
+    }
+    if (arg.startsWith('--json')) {
+      const inline = arg.startsWith('--json=') ? arg.slice('--json='.length) : undefined;
+      if (arg !== '--json' && inline === undefined) return { error: `unknown option: ${arg}` };
+      const result = requireValue('--json', index, inline);
+      if (result.error) return result;
+      index = result.nextIndex;
+      jsonPath = result.value;
+      continue;
+    }
+    if (arg.startsWith('--out-dir')) {
+      const inline = arg.startsWith('--out-dir=') ? arg.slice('--out-dir='.length) : undefined;
+      if (arg !== '--out-dir' && inline === undefined) return { error: `unknown option: ${arg}` };
+      const result = requireValue('--out-dir', index, inline);
+      if (result.error) return result;
+      index = result.nextIndex;
+      outDir = result.value;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      return { error: `unknown option: ${arg}` };
+    }
+    if (stateArg !== null) {
+      return { error: 'expected exactly one state file.' };
+    }
+    stateArg = arg;
+  }
+  return { stateArg, sarifPath, jsonPath, outDir, help };
+}
+
+export async function runExport(argv, io = {}) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const cwd = typeof io.cwd === 'string' && io.cwd !== '' ? io.cwd : process.cwd();
+  const parsed = parseExportArguments(argv);
+  if (parsed.error) {
+    stderr.write(`Error: ${parsed.error}\nRun "revenant --help" for usage.\n`);
+    return 2;
+  }
+  if (parsed.help) {
+    stdout.write(
+      'Usage: revenant export <state.json> [--sarif <path>] [--json <path>] [--out-dir <dir>]\n\n' +
+        'Write a SARIF 2.1.0 file and a JSON evidence report from a Revenant state file.\n' +
+        'Default names: revenant.sarif and evidence.json in the current directory.\n'
+    );
+    return 0;
+  }
+  if (parsed.stateArg === null) {
+    stderr.write('Error: missing state file.\nRun "revenant --help" for usage.\n');
+    return 2;
+  }
+  const stateArg = parsed.stateArg;
+  let raw;
+  try {
+    raw = await readFile(stateArg, 'utf8');
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined;
+    stderr.write(
+      code === 'ENOENT'
+        ? `Error: state file not found: ${stateArg}\n`
+        : `Error: could not read state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 2;
+  }
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch (error) {
+    stderr.write(
+      `Error: invalid JSON in state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 2;
+  }
+  let sarif;
+  let evidence;
+  try {
+    // Accept either a saved state (revenant.state.v1) or a previously exported
+    // evidence document (revenant.evidence.v1), reconstructing findings from the
+    // redacted facts so strict verification is re-applied (never trusted blindly).
+    let exportState = state;
+    if (
+      state &&
+      typeof state === 'object' &&
+      state.schema === 'revenant.evidence.v1' &&
+      Array.isArray(state.facts)
+    ) {
+      exportState = {
+        schema: 'revenant.state.v1',
+        target: state.target,
+        ...(state.scope ? { scope: state.scope } : {}),
+        ...(state.authorizationNote ? { authorizationNote: state.authorizationNote } : {}),
+        findings: state.facts.map((fact) => ({
+          ...fact,
+          verification: fact.verification
+        })),
+        graph: {
+          facts: state.facts.map((fact) => ({
+            ...fact,
+            verification: fact.verification
+          })),
+          intents: [],
+          hints: []
+        },
+        verifications: state.facts
+          .filter((fact) => fact && fact.verification)
+          .map((fact) => ({
+            ...fact.verification,
+            id: `verify-${fact.id}`,
+            findingId: fact.id
+          }))
+      };
+    }
+    validateReportState(exportState);
+    sarif = toSarif(exportState);
+    evidence = toEvidenceJson(exportState);
+  } catch (error) {
+    stderr.write(
+      `Error: invalid state file ${stateArg}: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 2;
+  }
+  const baseSarif = parsed.outDir
+    ? path.resolve(cwd, parsed.outDir, 'revenant.sarif')
+    : path.resolve(cwd, 'revenant.sarif');
+  const baseJson = parsed.outDir
+    ? path.resolve(cwd, parsed.outDir, 'evidence.json')
+    : path.resolve(cwd, 'evidence.json');
+  const sarifPath = parsed.sarifPath ? path.resolve(cwd, parsed.sarifPath) : baseSarif;
+  const jsonPath = parsed.jsonPath ? path.resolve(cwd, parsed.jsonPath) : baseJson;
+  try {
+    await mkdir(path.dirname(sarifPath), { recursive: true });
+    await mkdir(path.dirname(jsonPath), { recursive: true });
+    await writeFile(sarifPath, `${JSON.stringify(sarif, null, 2)}\n`, 'utf8');
+    await writeFile(jsonPath, `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    stderr.write(
+      `Error: could not write exports: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return 1;
+  }
+  stdout.write(`SARIF written to: ${sarifPath}\n`);
+  stdout.write(`JSON evidence written to: ${jsonPath}\n`);
   return 0;
 }
 
@@ -1325,6 +1535,14 @@ export async function run(argv, io = {}) {
     return runInstall(argv.slice(1), { ...io, stdout, stderr, env });
   }
 
+  if (argv.length > 0 && argv[0] === 'demo') {
+    return await runDemo(argv.slice(1), { ...io, stdout, stderr, env });
+  }
+
+  if (argv.length > 0 && argv[0] === 'export') {
+    return await runExport(argv.slice(1), { ...io, stdout, stderr });
+  }
+
   if (argv.length > 0 && argv[0] === 'test-live') {
     return runTestLive(argv.slice(1), { ...io, stdout, stderr, env });
   }
@@ -1364,6 +1582,7 @@ export async function run(argv, io = {}) {
     hints,
     goal,
     insecure,
+    scopePath,
     targetArg
   } = parsedArgs.options;
 
@@ -1376,6 +1595,22 @@ export async function run(argv, io = {}) {
       return 2;
     }
     throw error;
+  }
+
+  // Validate any engagement scope file BEFORE approval/network/LLM/tool activity.
+  const cwd = typeof io.cwd === 'string' && io.cwd !== '' ? io.cwd : process.cwd();
+  let scope = null;
+  if (scopePath) {
+    try {
+      scope = await loadScopeFile(path.resolve(cwd, scopePath));
+      assertTargetInScope(scope, target);
+    } catch (error) {
+      if (error instanceof ScopeError) {
+        stderr.write(`Error: ${error.message}\n`);
+        return 2;
+      }
+      throw error;
+    }
   }
 
   stdout.write(`${BANNER}\n\n`);
@@ -1393,7 +1628,10 @@ export async function run(argv, io = {}) {
     stdout.write(`  Origin : ${target.origin}\n`);
   }
   stdout.write('\n');
-  stdout.write(`${generatePlan(target)}\n\n`);
+  stdout.write(`${generatePlan(target, scope ? { scope } : {})}\n\n`);
+  if (scope) {
+    stdout.write(`Authorization: ${scope.authorizationNote}\n`);
+  }
   if (hints.length > 0) {
     stdout.write(`Hints (${hints.length}):\n`);
     for (const hint of hints) {
@@ -1590,6 +1828,10 @@ export async function run(argv, io = {}) {
   }
 
   const { state, success } = result;
+  if (scope) {
+    state.scope = scope;
+    state.authorizationNote = scope.authorizationNote;
+  }
   const counts = { completed: 0, failed: 0, blocked: 0 };
   for (const step of Object.values(state.steps)) {
     if (counts[step.status] !== undefined) {

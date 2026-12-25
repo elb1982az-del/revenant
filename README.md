@@ -1,6 +1,42 @@
 # Revenant
 
-Autonomous web application security CLI with a shared Fact-Intent Graph, parallel AI workers, runtime Kali arsenal discovery, strict two-run verification, and plain-English results.
+**16 real bugs. 16 reproduced. Strict two-run proof.**
+
+Revenant is a zero-dependency web security assessment CLI that only calls a finding
+verified when two independent raw requests prove it — no noisy scanner claims.
+
+![Revenant demo](docs/demo.gif)
+
+<details>
+<summary>Text transcript of the demo (no GIF support)</summary>
+
+```text
+REVENANT DEMO // AUTHORIZED LAB TESTING ONLY
+Engagement : Local lab demo
+Target     : http://127.0.0.1:<port>/
+Scope      : http://127.0.0.1:<port>, 127.0.0.1, example.test
+Status     : completed (lab stopped)
+
+Proof chain
+-----------
+Verified facts: 16 / 16 reproduced
+#01 [critical] Error-based SQL injection
+    GET http://127.0.0.1:<port>/search?q=1'
+    first ✓ / second ✓ / proof ✓ · first:1d3e0d402a · second:1d3e0d402a
+...
+Evidence exports
+----------------
+  SARIF : <cwd>/demo-out/revenant.sarif
+  JSON  : <cwd>/demo-out/evidence.json
+  HTML  : <cwd>/demo-out/report.html
+  Verified: 16 finding(s)
+
+16 real bugs · 16 reproduced · strict two-run proof · <N>s
+```
+
+Full transcript: [`docs/demo-output.txt`](docs/demo-output.txt).
+
+</details>
 
 ---
 
@@ -9,6 +45,143 @@ Autonomous web application security CLI with a shared Fact-Intent Graph, paralle
 > **Revenant is intended exclusively for authorized security testing on systems you own or have explicit written permission to test.**
 >
 > Unauthorized scanning, probing, or exploitation may be illegal and can cause damage. You are solely responsible for obtaining proper authorization and complying with all applicable laws before using this tool. The author assumes no responsibility or liability for misuse or any damage caused by this software. **Do not use Revenant against any system you do not own or have written permission to test.**
+
+---
+
+## Quickstart
+
+Requires Node.js 22 or newer. Zero npm dependencies. `openssl` is used only by the local HTTPS test fixture.
+
+```sh
+# One command: install the launcher and run the bundled 16/16 demo lab
+./scripts/install.sh --demo
+
+# Or run the demo directly (no install, no API key, no arguments)
+npm run demo                 # node bin/revenant.js demo
+./scripts/demo.sh
+
+# Or via Docker (no npm install; lab binds 127.0.0.1 only)
+docker compose up --build
+```
+
+The demo starts the bundled `127.0.0.1` lab on a free port, sends two fresh raw
+requests for each of 16 real bugs, verifies strictly, prints the dashboard, writes
+evidence exports, stops the lab, and exits 0 in a few seconds (under 120 s).
+
+Normal usage after install:
+
+```sh
+# Preview and approve an assessment plan (no manual CLI setup)
+revenant https://example.test
+
+# Operator guidance hints plus parallel graph workers
+revenant ai https://example.test --hint "focus on admin" --hint "check session cookies" --workers 2
+
+# Explicit engagement goal proven with verified Facts via prove_goal
+revenant ai https://example.test --goal "Prove admin access to the reporting module."
+
+# Example scan against a placeholder target
+revenant scan https://example.test --state /tmp/revenant-scan.json
+```
+
+Ordinary `./scripts/install.sh` keeps its existing install behavior; it adds
+`--demo` to also run `revenant demo`.
+
+Every run prints a ten-step plan preview (target, hints, goal, worker count) and asks `Approve this plan? [y/N]`. Nothing is dispatched until you answer `y` or `yes`: construction and execution of the AI engine, any LLM call, HTTP request, `which`/binary probe, or tool run all happen only after approval. Denial or EOF performs no network, LLM, or `execFile` activity and exits `1`.
+
+The ten plan steps are the hardcoded kill chain: `recon` → `auth` → `exploit` → `authz` → `proof` → `persistence` → `privesc` → `lateral` → `exfil` → `c2`. Each step depends on the previous one (`recon` has no dependencies), and the dispatcher computes readiness from that dependency graph and runs ready steps in parallel up to `--concurrency`.
+
+## Strict two-run proof vs noisy scanners
+
+Revenant is built around a strict two-run proof model:
+
+- Every finding needs a **first raw request** and a **second fresh raw request** (or two matching tool runs) with the same method and URL.
+- The **same proof descriptor** must match **both** raw responses.
+- Model claims and bare `verified: true` labels are rejected; only the existing strict verification code (`computeStrictVerification` / `findingStrictlyVerified`) decides verified facts.
+- A finding whose second run does not match is not verified and not counted.
+- Evidence exports: SARIF 2.1.0 (`revenant.sarif`) and structured JSON (`evidence.json`), both redacted, plus the HTML report.
+
+## Bundled demo lab: 16 real bugs, 16 reproduced
+
+`revenant demo` (wrapped by `npm run demo` and `scripts/demo.sh`) starts
+[`examples/demo-lab.mjs`](examples/demo-lab.mjs) on `127.0.0.1` and runs 16 real,
+distinct, locally testable web bugs:
+
+1. Error-based SQL injection
+2. Reflected XSS
+3. OS command injection (safe local echo proof)
+4. Path traversal / local file read
+5. Open redirect
+6. Missing Content-Security-Policy
+7. Missing X-Content-Type-Options
+8. Missing clickjacking protection
+9. Permissive CORS with credentials
+10. Cookie missing HttpOnly
+11. Cookie missing SameSite
+12. Exposed `.env` secret (fake placeholder value)
+13. Exposed `/server-status` directory listing
+14. TRACE method enabled
+15. JWT `alg:none` accepted
+16. IDOR / admin endpoint without auth
+
+It writes `demo-out/revenant.sarif`, `demo-out/evidence.json`, and
+`demo-out/report.html`, then prints the final dashboard with the measured
+summary: `16 real bugs · 16 reproduced · strict two-run proof · <N>s`.
+
+`Dockerfile` + `compose.yaml` build from `node:22-bookworm-slim` (no npm install
+needed) and run `node bin/revenant.js demo`; runtime needs no external network
+and the lab binds `127.0.0.1` only.
+
+## Engagement framing: scope file + authorization line + evidence report
+
+Use an opt-in scope file to frame an engagement. It is validated **before** any
+approval prompt, network request, LLM call, or tool execution.
+
+```json
+{
+  "engagement": "Local lab demo",
+  "authorizedBy": "Lab owner",
+  "authorizationNote": "Authorized lab testing only - local loopback demo target.",
+  "targets": ["http://127.0.0.1:PORT", "127.0.0.1", "example.test"]
+}
+```
+
+Hosts may be bare hosts, URL origins, or CIDR ranges. Example file:
+[`examples/scope.demo.json`](examples/scope.demo.json).
+
+```sh
+revenant --scope examples/scope.demo.json https://example.test
+revenant demo --scope examples/scope.demo.json
+```
+
+An out-of-scope target exits `2` with
+`Error: target ... is outside the engagement scope file ...` and performs no
+network/LLM/tool activity. In-scope targets print the authorization line in the
+plan preview. Scope (engagement, authorizedBy, authorizationNote, targets) is
+recorded in saved state, the dashboard, the HTML report, SARIF run properties,
+and evidence JSON. `revenant demo` resolves the actual free port into the
+loopback scope automatically.
+
+## What Revenant is not
+
+- It is **not** a multi-agent platform or an AI agent framework — no agent bloat.
+- It does **not** fake verification or trust model claims / `verified: true` labels.
+- It does **not** require any dependency install (zero npm dependencies, Node >=22 ESM).
+- Deterministic engines do the proving; the optional AI Fact-Intent Graph is an
+  add-on, not a requirement.
+
+## Evidence exports
+
+```sh
+# From any saved state JSON
+revenant export state/revenant-state.json --sarif out.sarif --json evidence.json
+revenant export state/revenant-state.json --out-dir demo-out
+# defaults in the out dir: revenant.sarif and evidence.json
+```
+
+- **SARIF 2.1.0** (`toSarif`): `version: "2.1.0"`, `tool.driver.name = "Revenant"`, rules with `shortDescription`, results with `ruleId`, severity-based `level` (critical/high → `error`, medium → `warning`, low/info → `note`), message, `locations` (target endpoint URI), and redacted `properties: { verified, proof: { firstHash, secondHash, matched } }`. Run properties carry `scope`, `authorizationNote`, `generatedAt`, `strictTwoRunProof: true`.
+- **JSON evidence** (`toEvidenceJson`): schema `revenant.evidence.v1` with engagement, scope, authorization line, target, generatedAt, summary `{ findings, verified, reproduced }`, facts with two-run proof metadata (hashes, matched, timestamps; no raw secrets), and the verification list.
+- Invalid state exits `2`; `revenant demo` writes to `demo-out/revenant.sarif`, `demo-out/evidence.json`, and `demo-out/report.html`.
 
 ---
 
@@ -31,42 +204,16 @@ credentials redacted): 9 confirmed findings, 9/9 verified reproducible — inclu
 traversal, broken access control, IDOR, reflected XSS, and sensitive data exposure.
 Full write-up with evidence: [docs/evidence-live.md](docs/evidence-live.md).
 
-Reproducible local demo (bundled `examples/demo-server.mjs`): 8/8 steps, 9 confirmed
-findings, 9/9 verified — [docs/evidence.md](docs/evidence.md).
+Bundled demo (`revenant demo`, `examples/demo-lab.mjs`): **16 real bugs · 16
+reproduced · strict two-run proof** — see [`docs/demo-output.txt`](docs/demo-output.txt)
+and `demo-out/`.
 
 The dashboard renders findings directly from the saved state JSON — severity badges,
-verified flag, URL/method/HTTP status, full description and full evidence — not a
-summary. It auto-adapts to terminal width (compact under 72 columns, wrapped URLs and
-evidence, no horizontal scrolling).
-
----
-
-## Quick start
-
-Requires Node.js 22 or newer. There are no external runtime dependencies. `openssl` is used only by the local HTTPS test fixture.
-
-```sh
-# Install the `revenant` command (no root required)
-./scripts/install.sh # npm link when available, else a ~/.local/bin symlink
-# Or create a ~/.local/bin launcher directly:
-revenant install     # no npm link required; add to PATH if prompted
-
-# Preview and approve an assessment plan
-revenant https://example.test
-
-# Operator guidance hints plus parallel graph workers
-revenant ai https://example.test --hint "focus on admin" --hint "check session cookies" --workers 2
-
-# Explicit engagement goal proven with verified Facts via prove_goal
-revenant ai https://example.test --goal "Prove admin access to the reporting module."
-
-# Example scan against a placeholder target
-revenant scan https://example.test --state /tmp/revenant-scan.json
-```
-
-Every run prints a ten-step plan preview (target, hints, goal, worker count) and asks `Approve this plan? [y/N]`. Nothing is dispatched until you answer `y` or `yes`: construction and execution of the AI engine, any LLM call, HTTP request, `which`/binary probe, or tool run all happen only after approval. Denial or EOF performs no network, LLM, or `execFile` activity and exits `1`.
-
-The ten plan steps are the hardcoded kill chain: `recon` → `auth` → `exploit` → `authz` → `proof` → `persistence` → `privesc` → `lateral` → `exfil` → `c2`. Each step depends on the previous one (`recon` has no dependencies), and the dispatcher computes readiness from that dependency graph and runs ready steps in parallel up to `--concurrency`.
+verified flag, URL/method/HTTP status, full description and full evidence — plus a
+proof-chain block listing each verified fact (`first ✓ / second ✓ / proof ✓` with
+short first/second hashes) and an evidence-exports block with exact SARIF/JSON/HTML
+paths and verified count when present. It auto-adapts to terminal width (compact
+under 72 columns, wrapped URLs and evidence, no horizontal scrolling).
 
 ## Kill chain and persistence rule
 
@@ -143,6 +290,8 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `revenant test-live <url>` | `[--insecure]` | Run the live HTTPS test suite against an authorized URL |
 | `revenant tools <target>` | `[--tool a,b] [--timeout ms]` | Plan preview + y/N gate, then run locally installed Kali tool adapters twice with strict raw-output verification |
 | `revenant report <state.json>` | `[--out <file.html>]` | Render a standalone HTML report from saved state |
+| `revenant demo` | `[--scope <file>] [--out-dir <dir>] [--width <n>]` | Run the bundled 127.0.0.1 demo lab end-to-end (16 strict checks) and write `demo-out/` |
+| `revenant export <state.json>` | `[--sarif <path>] [--json <path>] [--out-dir <dir>]` | Write SARIF 2.1.0 + JSON evidence exports (default `revenant.sarif` / `evidence.json`) |
 | `revenant install` | `[--dry-run]` | Install a launcher symlink in `~/.local/bin` |
 | `revenant help` | | Alias for `--help` |
 | `revenant version` | | Alias for `--version` |
@@ -158,7 +307,11 @@ Subcommands are friendly aliases for `--engine <name>`. Flags can appear before 
 | `--hint <text>` | none | Operator guidance stored in the graph (repeatable; also `--hint=<text>`) |
 | `--goal <objective>` | `Prove a concrete, code-verified security impact against the target.` | Engagement goal shown in the preview, stored in state, and given to workers for `prove_goal` (also `--goal=<objective>`) |
 | `--insecure` | off | Allow self-signed TLS for `ai`, `deepseek`, `web`, `exploit`, or `scan` |
+| `--scope <file>` | none (opt-in) | Engagement scope JSON file, validated before approval/network/LLM/tool; out-of-scope exits `2` with no activity |
 | `--out <file.html>` | `revenant-report.html` | Output path for `report`; flags may appear before or after the subcommand/state |
+| `--sarif <path>` | `revenant.sarif` | SARIF 2.1.0 output path for `export` |
+| `--json <path>` | `evidence.json` | JSON evidence output path for `export` |
+| `--out-dir <dir>` | current dir | Output directory for `export` (default names `revenant.sarif` / `evidence.json`) and `demo` (`demo-out`) |
 | `--width <n>` | auto | Dashboard width override for `status`, `dashboard`, `menu` |
 | `--tool <a,b>` | all registered adapters | Comma-separated adapter names for `revenant tools` |
 | `--timeout <ms>` | per-adapter default | Bounded per-run timeout override for `revenant tools` |
@@ -305,12 +458,14 @@ node --test test/fact-intent-graph.test.js test/ai-graph-engine.test.js
 node scripts/web-proof.mjs
 node scripts/exploit-proof.mjs
 node scripts/report-proof.mjs
-bash -n scripts/install.sh
+sh -n scripts/install.sh
+bash -n scripts/demo.sh
+npm run demo
 ```
 
 Tests use the built-in `node:test` runner and are offline by default. `npm test` uses injectable fake `fetch` implementations, injectable fake `execFile` implementations for the Kali adapters, dummy agents, and a temporary local HTTPS fixture on `127.0.0.1`; it never contacts external networks or the real DeepSeek API despite a local `.env` file. Proof scripts exercise the deterministic web/exploit pipelines against that fixture. All documentation examples use placeholder hosts such as `https://example.test` and `127.0.0.1`.
 
-The suite includes `test/fact-intent-graph.test.js` (hints, atomic intent claim/complete, evidence ranking with zero-evidence and retry paths still claimable, blocked endpoint/payload registry, closeIntent, strict Fact acceptance and dedupe, snapshot isolation), `test/ai-graph-engine.test.js` (parallel workers, runtime arsenal discovery and dynamic tool schema, two-request/host verification, flaky server rejection, model-claim rejection, two-run Kali verification, evidence-ranked intent claiming in the worker loop, trimmed/windowed worker history, repeat-call guard and token-budget stop with no iteration cap, per-run token budget, concrete-lead-only follow-up chain, fingerprint-probe intents (probe known routes/robots/OpenAPI/GraphQL before stopping; continue when a probe finds a lead), dead-end "another door" intents tagged to the active stage with dedupe and variation rotation, `prove_goal` rejection and success (`goal_reached` + `goalProof` + `goal_proven` trace), `--goal` default/custom in preview, context, and state, operator-abort stop reason, raw API error body capture, verify → close → follow-up chain and blocked retries, intent tools, CLI approval gate and state graph wiring), `test/stage-chain.test.js` (ten-stage `STAGE_ORDER`, per-stage door playbooks, stage exhaustion and door-key helpers, and engine enforcement: recon → auth one step at a time, stage-tagged Intents, doors tagged to the active stage, `prove_goal` stop), `test/ligolo.test.js` (the `ligolo` tool controller with a fake spawner: detached proxy/agent start, pid/log bookkeeping, status, stop, `command` action without execution, strict address validation, cleanup on run stop, spawn failure handling), `test/cli-stage2.test.js` (end-of-run save prompt: yes creates a unique run-<timestamp>.json, existing --state files are never overwritten, no/EOF discards with no file), and `test/kali-adapters.test.js` (adapter registry, raw-output parsing, missing-binary handling, credential redaction rules, strict two-run verification, and the `revenant tools` preview + y/N gate) — all with fakes, no real tool execution or external calls. Current suite: 219 tests, 215 pass, 4 skipped (opt-in live tests), 0 fail. Real Kali tools run only when you explicitly approve `revenant tools` or an AI worker's runtime-discovered `kali_tool` call.
+The suite includes `test/fact-intent-graph.test.js` (hints, atomic intent claim/complete, evidence ranking with zero-evidence and retry paths still claimable, blocked endpoint/payload registry, closeIntent, strict Fact acceptance and dedupe, snapshot isolation), `test/ai-graph-engine.test.js` (parallel workers, runtime arsenal discovery and dynamic tool schema, two-request/host verification, flaky server rejection, model-claim rejection, two-run Kali verification, evidence-ranked intent claiming in the worker loop, trimmed/windowed worker history, repeat-call guard and token-budget stop with no iteration cap, per-run token budget, concrete-lead-only follow-up chain, fingerprint-probe intents (probe known routes/robots/OpenAPI/GraphQL before stopping; continue when a probe finds a lead), dead-end "another door" intents tagged to the active stage with dedupe and variation rotation, `prove_goal` rejection and success (`goal_reached` + `goalProof` + `goal_proven` trace), `--goal` default/custom in preview, context, and state, operator-abort stop reason, raw API error body capture, verify → close → follow-up chain and blocked retries, intent tools, CLI approval gate and state graph wiring), `test/stage-chain.test.js` (ten-stage `STAGE_ORDER`, per-stage door playbooks, stage exhaustion and door-key helpers, and engine enforcement: recon → auth one step at a time, stage-tagged Intents, doors tagged to the active stage, dead-end door rotation without stage skipping, `ligolo` tool wiring and cleanup on stop, `prove_goal` stop), `test/ligolo.test.js` (the `ligolo` tool controller with a fake spawner: detached proxy/agent start, pid/log bookkeeping, status, stop, `command` action without execution, strict address validation, cleanup on run stop, spawn failure handling), `test/cli-stage2.test.js` (end-of-run save prompt: yes creates a unique run-<timestamp>.json, existing --state files are never overwritten, no/EOF discards with no file), and `test/kali-adapters.test.js` (adapter registry, raw-output parsing, missing-binary handling, credential redaction rules, strict two-run verification, and the `revenant tools` preview + y/N gate) — all with fakes, no real tool execution or external calls. Current suite: 221 tests, 217 pass, 4 skipped (opt-in live tests), 0 fail. Real Kali tools run only when you explicitly approve `revenant tools` or an AI worker's runtime-discovered `kali_tool` call.
 
 ### Live-target mode (opt-in)
 

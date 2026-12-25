@@ -1,0 +1,6 @@
+{
+  "engagement": "Local lab demo",
+  "authorizedBy": "Lab owner",
+  "authorizationNote": "Authorized lab testing only - local loopback demo target.",
+  "targets": ["http://127.0.0.1:PORT", "127.0.0.1", "example.test"]
+}

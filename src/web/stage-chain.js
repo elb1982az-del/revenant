@@ -107,7 +107,7 @@ export const STAGE_DOORS = Object.freeze({
   recon: Object.freeze([
     Object.freeze({
       key: 'recon-robots-sitemap',
-      name: 'Robots, sitemap, and well-known paths',
+      name: 'Redundant surface: robots, sitemap, and well-known paths',
       rationale:
         'Redundant surface discovery: robots/sitemap/well-known files often leak hidden routes.',
       direction:
@@ -122,7 +122,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'recon-js-routes',
-      name: 'JS bundle route mining',
+      name: 'Redundant surface: JS bundle route mining',
       rationale:
         'Redundant surface discovery: frontend bundles frequently embed API routes not linked in HTML.',
       direction:
@@ -136,7 +136,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'recon-graphql-api',
-      name: 'GraphQL and API endpoint checks',
+      name: 'Redundant surface: GraphQL and API endpoint checks',
       rationale:
         'Redundant surface discovery: GraphQL/API endpoints expose schema and hidden fields.',
       direction:
@@ -151,7 +151,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'recon-link-crawl',
-      name: 'Link and form crawl',
+      name: 'Redundant surface: link and form crawl',
       rationale:
         'Redundant surface discovery: crawling HTML links, forms, and redirects surfaces unlinked pages.',
       direction:
@@ -197,7 +197,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'auth-jwt-weak',
-      name: 'JWT none and weak secret',
+      name: 'JWT none/weak secret',
       rationale:
         'Auth stage: JWT implementation weaknesses allow token forgery.',
       direction:
@@ -559,7 +559,7 @@ export const STAGE_DOORS = Object.freeze({
   privesc: Object.freeze([
     Object.freeze({
       key: 'privesc-suid-sudo',
-      name: 'SUID and sudo checks',
+      name: 'SUID/sudo checks',
       rationale:
         'Privesc stage: misconfigured SUID/sudoers entries escalate to root.',
       direction:
@@ -573,7 +573,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'privesc-kernel-service',
-      name: 'Kernel and service misconfiguration',
+      name: 'Kernel/service misconfiguration',
       rationale:
         'Privesc stage: unpatched kernels and weak service permissions allow root.',
       direction:
@@ -618,7 +618,7 @@ export const STAGE_DOORS = Object.freeze({
   lateral: Object.freeze([
     Object.freeze({
       key: 'lateral-internal-discovery',
-      name: 'Internal port and route discovery',
+      name: 'Internal port/route discovery',
       rationale:
         'Lateral stage: internal services and routes expand the reachable target set.',
       direction:
@@ -632,7 +632,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'lateral-ligolo-pivot',
-      name: 'Pivot via ligolo-ng tunnel',
+      name: 'Pivot via ligolo-ng tunnel (ligolo tool)',
       rationale:
         'Lateral stage: a ligolo-ng tunnel turns one foothold into network access.',
       direction:
@@ -663,7 +663,7 @@ export const STAGE_DOORS = Object.freeze({
   exfil: Object.freeze([
     Object.freeze({
       key: 'exfil-bounded-extraction',
-      name: 'Bounded data extraction via verified access',
+      name: 'Bounded data extraction (verified access)',
       rationale:
         'Exfil stage: demonstrate impact by extracting a bounded sample of verified data.',
       direction:
@@ -677,7 +677,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'exfil-blind-oob',
-      name: 'Blind and out-of-band check',
+      name: 'Blind/OOB check',
       rationale:
         'Exfil stage: blind/OOB channels confirm data access when responses do not echo it.',
       direction:
@@ -691,7 +691,7 @@ export const STAGE_DOORS = Object.freeze({
     }),
     Object.freeze({
       key: 'exfil-over-tunnel',
-      name: 'Exfil over tunnel',
+      name: 'Exfil over tunnel (ligolo tool)',
       rationale:
         'Exfil stage: exfiltrate bounded data through the established pivot.',
       direction:

@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 
-export const VERSION = '4.1.0';
+export const VERSION = '4.2.0';
 
 export const BANNER =
   'Revenant — Authorized Web Application Security Assessment Planner\n' +
@@ -441,12 +441,20 @@ export function buildWaves(plan) {
  * Deterministically render a plain-English assessment plan preview.
  * This is a pure function: it performs no I/O and no network activity.
  */
-export function generatePlan(target) {
+export function generatePlan(target, options = {}) {
   const isHost = target?.kind === 'host' || (target?.url === undefined && typeof target?.host === 'string');
   const lines = [
     'Assessment plan preview',
     '------------------------'
   ];
+  const scope = options?.scope && typeof options.scope === 'object' ? options.scope : null;
+  if (scope) {
+    lines.push(`Engagement: ${scope.engagement ?? '-'}`);
+    lines.push(`Authorized by: ${scope.authorizedBy ?? '-'}`);
+    lines.push(`Authorization: ${scope.authorizationNote ?? '-'}`);
+    const scopeTargets = Array.isArray(scope.targets) ? scope.targets : [];
+    lines.push(`Scope targets: ${scopeTargets.join(', ')}`);
+  }
 
   if (isHost) {
     const hostLabel = target.host ?? target.raw ?? 'unknown';

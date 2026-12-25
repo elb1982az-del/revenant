@@ -1,0 +1,11 @@
+services:
+  revenant-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "bin/revenant.js", "demo"]
+    network_mode: none
+    environment:
+      NO_COLOR: "1"
+    volumes:
+      - ./demo-out:/app/demo-out

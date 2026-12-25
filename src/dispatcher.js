@@ -140,6 +140,15 @@ function normalizeAgentResult(result, stepId) {
       : typeof telemetry?.goal === 'string' && telemetry.goal.trim() !== ''
         ? telemetry.goal.trim()
         : undefined;
+  const activeStage =
+    typeof result.activeStage === 'string' && result.activeStage.trim() !== ''
+      ? result.activeStage.trim()
+      : typeof telemetry?.activeStage === 'string' && telemetry.activeStage.trim() !== ''
+        ? telemetry.activeStage.trim()
+        : undefined;
+  const stageHistory = Array.isArray(telemetry?.stageHistory)
+    ? telemetry.stageHistory.map((entry) => ({ ...entry }))
+    : undefined;
 
   if (graph && Array.isArray(graph.facts)) {
     for (const fact of graph.facts) {
@@ -174,7 +183,9 @@ function normalizeAgentResult(result, stepId) {
     ...(aiTrace !== undefined ? { aiTrace } : {}),
     ...(telemetry !== undefined ? { telemetry } : {}),
     ...(goal !== undefined ? { goal } : {}),
-    ...(goalProof !== undefined ? { goalProof } : {})
+    ...(goalProof !== undefined ? { goalProof } : {}),
+    ...(activeStage !== undefined ? { activeStage } : {}),
+    ...(stageHistory !== undefined ? { stageHistory } : {})
   };
 }
 
@@ -285,6 +296,8 @@ export async function runDispatcher({
     findings: [],
     graph: null,
     goalProof: null,
+    activeStage: null,
+    stageHistory: [],
     verifications: [],
     events: [],
     aiTrace: [],
@@ -490,6 +503,12 @@ export async function runDispatcher({
         }
         if (normalized.goalProof !== undefined) {
           state.goalProof = JSON.parse(JSON.stringify(normalized.goalProof));
+        }
+        if (normalized.activeStage !== undefined) {
+          state.activeStage = normalized.activeStage;
+        }
+        if (Array.isArray(normalized.stageHistory) && normalized.stageHistory.length > 0) {
+          state.stageHistory = normalized.stageHistory.map((entry) => ({ ...entry }));
         }
         stepState.error = null;
         setPlanStepStatus(stepId, 'completed');

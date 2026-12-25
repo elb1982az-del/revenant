@@ -3651,6 +3651,7 @@ export function createAiReportAgent({
     }
 
     function stageDoorExhausted(stage) {
+      if (exhaustedStages.has(stage)) return true;
       const doors = getStageDoors(stage);
       if (doors.length === 0) return true;
       const { attemptedKeys } = collectDoorDedupe(stage);
@@ -3672,7 +3673,7 @@ export function createAiReportAgent({
         }
         if (!doorTried) return false;
       }
-      return exhaustedStages.has(stage);
+      return true;
     }
 
     function evaluateStageExit(stage) {
@@ -3692,31 +3693,31 @@ export function createAiReportAgent({
         return { exit: false, reason: '' };
       }
       if (stage === 'auth') {
-        if (hasVerifiedFactMatching('auth') || exhaustedStages.has('auth')) {
+        if (hasVerifiedFactMatching('auth') || stageDoorExhausted('auth')) {
           return { exit: true, reason: 'auth doors exhausted or auth Fact closed' };
         }
         return { exit: false, reason: '' };
       }
       if (stage === 'exploit') {
-        if (hasVerifiedFactMatching('exploit') || exhaustedStages.has('exploit')) {
+        if (hasVerifiedFactMatching('exploit') || stageDoorExhausted('exploit')) {
           return { exit: true, reason: 'impact Fact verified or exploit doors exhausted' };
         }
         return { exit: false, reason: '' };
       }
       if (stage === 'authz') {
-        if (hasVerifiedFactMatching('authz') || exhaustedStages.has('authz')) {
+        if (hasVerifiedFactMatching('authz') || stageDoorExhausted('authz')) {
           return { exit: true, reason: 'escalation Fact verified or authz doors exhausted' };
         }
         return { exit: false, reason: '' };
       }
       if (stage === 'proof') {
-        if (goalProof || hasVerifiedFactMatching('proof') || exhaustedStages.has('proof')) {
-          return { exit: true, reason: 'proof objective verified or proof doors exhausted' };
+        if (goalProof) {
+          return { exit: true, reason: 'proof objective verified' };
         }
         return { exit: false, reason: '' };
       }
       // Post-ex stages: persistence, privesc, lateral, exfil
-      if (hasVerifiedFactMatching(stage) || exhaustedStages.has(stage)) {
+      if (hasVerifiedFactMatching(stage) || stageDoorExhausted(stage)) {
         return { exit: true, reason: `${stage} objective verified or doors exhausted` };
       }
       return { exit: false, reason: '' };
@@ -5034,8 +5035,10 @@ export function createAiReportAgent({
               await delay(25);
               continue;
             }
-            // Dead-ended in the active stage: try the deterministic stage
-            // exit condition first (advance at most one stage, never skip).
+            // Dead-ended in the active stage: try a deterministic stage exit
+            // first (advance at most one stage, never skip). Stage facts and
+            // recon completion can close a stage; door exhaustion is only
+            // recorded after the playbook has been fully worked.
             if (advanceStageIfReady()) {
               continue;
             }
@@ -5066,7 +5069,8 @@ export function createAiReportAgent({
             }
             // Exhausted doors rotate to deeper variations; record the stage as
             // exhausted so the exit condition (or final-stage looping) applies
-            // on the next pass.
+            // on the next pass. The final stage (c2) never exits and keeps
+            // generating doors/variations until goal_reached or token_budget.
             if (!isFinalStage(activeStage)) {
               exhaustedStages.add(activeStage);
               if (advanceStageIfReady()) {

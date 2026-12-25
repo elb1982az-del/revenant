@@ -353,6 +353,30 @@ function buildGraphSection(graph) {
   </section>`;
 }
 
+function buildScopeBlock(state) {
+  const scope =
+    state && typeof state.scope === 'object' && state.scope !== null
+      ? state.scope
+      : null;
+  const authorizationLine = firstString(
+    scope?.authorizationNote,
+    state?.authorizationNote,
+    'AUTHORIZED LAB TESTING ONLY - use exclusively on systems you own or have written permission to test.'
+  );
+  if (!scope) {
+    return `<p class="authorization-line"><strong>Authorization:</strong> ${escapeHtml(authorizationLine)}</p>`;
+  }
+  const targets = Array.isArray(scope.targets) ? scope.targets : [];
+  return `<div class="scope-block" id="engagement-scope">
+    <p class="authorization-line"><strong>Authorization:</strong> ${escapeHtml(authorizationLine)}</p>
+    <div class="meta-row">
+      <span class="meta-pill"><span class="meta-label">Engagement</span> <strong>${escapeHtml(firstString(scope.engagement, 'n/a'))}</strong></span>
+      <span class="meta-pill"><span class="meta-label">Authorized by</span> <strong>${escapeHtml(firstString(scope.authorizedBy, 'n/a'))}</strong></span>
+    </div>
+    <p class="scope-targets"><strong>Scope targets:</strong> ${targets.length > 0 ? targets.map((t) => `<code>${escapeHtml(t)}</code>`).join(' ') : '&mdash;'}</p>
+  </div>`;
+}
+
 function buildTimeline(steps) {
   return steps
     .map((step) => {
@@ -648,6 +672,9 @@ code, pre { font-family: var(--mono); }
 .status-pill.status-failed { color: var(--fail); border-color: rgba(251, 113, 133, 0.35); background: rgba(251, 113, 133, 0.1); }
 .status-pill.status-other { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.1); }
 .hero-summary { margin: 16px 0 0; color: #c4d0e2; max-width: 860px; }
+.authorization-line { margin: 14px 0 0; color: #ffd166; font-weight: 600; }
+.scope-targets { margin: 8px 0 0; color: var(--muted); font-size: 0.85rem; }
+.scope-targets code { color: #bfe9ff; }
 .report-section { margin-top: 30px; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; font-size: 1.2rem; letter-spacing: -0.01em; }
@@ -893,6 +920,7 @@ td code { font-size: 0.76rem; color: #cfe3f7; overflow-wrap: anywhere; }
       <span class="meta-pill">Revenant <strong>v${escapeHtml(VERSION)}</strong></span>
     </div>
     <p class="hero-summary">${escapeHtml(summaryLine)}</p>
+    ${buildScopeBlock(state)}
   </header>
 
   <section class="report-section" id="overview" aria-labelledby="overview-heading">

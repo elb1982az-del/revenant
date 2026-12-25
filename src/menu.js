@@ -17,6 +17,7 @@ import {
 import { APPROVAL_PROMPT, isApproved } from './orchestrator.js';
 import { DEFAULT_STATE_PATH } from './dispatcher.js';
 import { findingStrictlyVerified } from './web/strict-evidence.js';
+import { createHash } from 'node:crypto';
 
 export const MENU_CHOICES = Object.freeze([
   { key: '1', label: 'Start New Operation' },
@@ -534,6 +535,175 @@ export function computeFindingsSummary(findings) {
   return { counts, total: list.length, verified };
 }
 
+function shortHash(value) {
+  return createHash('sha256')
+    .update(JSON.stringify(value ?? null))
+    .digest('hex')
+    .slice(0, 10);
+}
+
+function exchangeProofHashes(finding) {
+  const raw =
+    finding?.verification && typeof finding.verification.raw === 'object'
+      ? finding.verification.raw
+      : {};
+  const first = raw.first ?? null;
+  const second = raw.second ?? null;
+  return {
+    first: shortHash(first),
+    second: shortHash(second)
+  };
+}
+
+/**
+ * Extract strict two-run proof-chain rows from a state. Only findings that
+ * pass `findingStrictlyVerified` are listed; model claims / verified labels
+ * without two matching raw requests are never included.
+ */
+export function computeProofChain(state) {
+  const facts =
+    state && state.graph && Array.isArray(state.graph.facts)
+      ? state.graph.facts
+      : [];
+  const findings = state && Array.isArray(state.findings) ? state.findings : [];
+  const byId = new Map();
+  for (const finding of [...facts, ...findings]) {
+    if (!finding || typeof finding !== 'object') continue;
+    if (!findingStrictlyVerified(finding)) continue;
+    if (typeof finding.id === 'string' && byId.has(finding.id)) continue;
+    byId.set(finding.id ?? `fact-${byId.size + 1}`, finding);
+  }
+  return [...byId.values()].map((finding, index) => {
+    const hashes = exchangeProofHashes(finding);
+    const raw = finding.verification?.raw ?? {};
+    const firstMatch =
+      raw.first && typeof raw.first === 'object' && raw.first.response
+        ? true
+        : false;
+    const secondMatch =
+      raw.second && typeof raw.second === 'object' && raw.second.response
+        ? true
+        : false;
+    return {
+      index: index + 1,
+      id: finding.id ?? `fact-${index + 1}`,
+      severity: normalizeSeverityLabel(finding.severity),
+      title: String(finding.title ?? finding.id ?? 'Verified fact'),
+      method: String(finding.method ?? finding.request?.method ?? 'GET').toUpperCase(),
+      url: String(finding.url ?? finding.endpoint ?? finding.request?.url ?? ''),
+      firstMatch,
+      secondMatch,
+      proofMatch: true,
+      firstHash: hashes.first,
+      secondHash: hashes.second
+    };
+  });
+}
+
+function renderScopeLines(scope, authorizationLine) {
+  const lines = [];
+  if (scope && typeof scope === 'object') {
+    const targets = Array.isArray(scope.targets) ? scope.targets : [];
+    lines.push(`Engagement: ${scope.engagement ?? '-'}`);
+    lines.push(`Authorized by: ${scope.authorizedBy ?? '-'}`);
+    lines.push(`Scope targets: ${targets.join(', ') || '-'}`);
+  }
+  const line =
+    (scope && scope.authorizationNote) ||
+    authorizationLine ||
+    'AUTHORIZED LAB TESTING ONLY';
+  lines.push(line);
+  return lines;
+}
+
+/**
+ * Render the proof-chain block (plain text lines) listing each verified fact.
+ */
+export function renderProofChain(state, options = {}) {
+  const color = options.color === true;
+  const width = normalizeWidth(options.width, 96);
+  const chain = computeProofChain(state);
+  if (chain.length === 0) {
+    return [paintText(UI.muted, '  (no strictly verified facts)', color)];
+  }
+  const lines = [];
+  for (const item of chain) {
+    const status = `${item.firstMatch ? 'first ✓' : 'first ✗'} / ${
+      item.secondMatch ? 'second ✓' : 'second ✗'
+    } / ${item.proofMatch ? 'proof ✓' : 'proof ✗'}`;
+    const head = `#${String(item.index).padStart(2, '0')} [${item.severity}] ${item.title}`;
+    for (const line of wrapWithPrefix('', head, width)) {
+      lines.push(paintText(UI.bright, line, color));
+    }
+    lines.push(
+      ...wrapWithPrefix(
+        '    ',
+        `${item.method} ${item.url}`,
+        width,
+        '      '
+      ).map((line) => paintText(UI.muted, line, color))
+    );
+    lines.push(
+      ...wrapWithPrefix(
+        '    ',
+        `${status} · first:${item.firstHash} · second:${item.secondHash}`,
+        width,
+        '      '
+      ).map((line) => paintText(UI.green, line, color))
+    );
+  }
+  return lines;
+}
+
+/**
+ * Render the evidence exports block (plain text lines).
+ */
+export function renderEvidenceExports(state, options = {}) {
+  const color = options.color === true;
+  const width = normalizeWidth(options.width, 96);
+  const exports =
+    state && state.exports && typeof state.exports === 'object'
+      ? state.exports
+      : options.exports && typeof options.exports === 'object'
+        ? options.exports
+        : state && state.exportPaths && typeof state.exportPaths === 'object'
+          ? state.exportPaths
+          : null;
+  if (!exports) {
+    return [paintText(UI.muted, '  (no evidence exports recorded)', color)];
+  }
+  const entries = [
+    ['SARIF', exports.sarif],
+    ['JSON', exports.json ?? exports.evidence],
+    ['HTML', exports.html ?? exports.report]
+  ].filter(([, value]) => typeof value === 'string' && value !== '');
+  if (entries.length === 0) {
+    return [paintText(UI.muted, '  (no evidence exports recorded)', color)];
+  }
+  const summary = computeFindingsSummary(
+    state && Array.isArray(state.findings) ? state.findings : []
+  );
+  const lines = [];
+  for (const [label, value] of entries) {
+    lines.push(
+      ...wrapWithPrefix(
+        `  ${label.padEnd(5)}: `,
+        value,
+        width,
+        '         '
+      ).map((line) => paintText(UI.text, line, color))
+    );
+  }
+  lines.push(
+    paintText(
+      UI.green,
+      `  Verified count: ${summary.verified}`,
+      color
+    )
+  );
+  return lines;
+}
+
 function formatGraphStats(graph) {
   if (!graph || typeof graph !== 'object' || Array.isArray(graph)) {
     return '';
@@ -954,9 +1124,23 @@ function renderCompactDashboard(context) {
   const title = color
     ? paintText(UI.title, 'REVENANT // OPERATIONS', true)
     : 'Revenant Management Dashboard';
+  const scope = state?.scope && typeof state.scope === 'object' ? state.scope : null;
   push(title);
   for (const line of wrapText('Authorized assessment console', width)) {
     push(paintText(UI.muted, line, color));
+  }
+  if (scope) {
+    const scopeLines = renderScopeLines(scope, state?.authorizationNote);
+    push(paintText(UI.heading, 'Engagement', color));
+    for (const line of scopeLines) {
+      for (const wrapped of wrapText(line, width)) {
+        push(paintText(UI.text, wrapped, color));
+      }
+    }
+  } else {
+    for (const line of wrapText('AUTHORIZED LAB TESTING ONLY', width)) {
+      push(paintText(UI.muted, line, color));
+    }
   }
   push('');
 
@@ -1083,6 +1267,23 @@ function renderCompactDashboard(context) {
   push('');
   push(...formatFindingsDetailCompact(findings, { color, width }));
   push('');
+
+  const proofChain = computeProofChain(state);
+  if (proofChain.length > 0) {
+    push(paintText(UI.heading, 'Proof chain', color));
+    push('Verified facts: ' + paintText(UI.green, `${proofChain.length} / ${proofChain.length} reproduced`, color));
+    push(...renderProofChain(state, { color, width }));
+    push('');
+  }
+
+  const hasExports =
+    (state?.exports && typeof state.exports === 'object') ||
+    (state?.exportPaths && typeof state.exportPaths === 'object');
+  if (hasExports) {
+    push(paintText(UI.heading, 'Evidence exports', color));
+    push(...renderEvidenceExports(state, { color, width }));
+    push('');
+  }
 
   push(paintText(UI.heading, 'Recent steps', color));
   const stepEntries =
@@ -1215,10 +1416,21 @@ export function renderDashboard(stateOrOptions, options = {}) {
     });
   }
 
+  const scope = state?.scope && typeof state.scope === 'object' ? state.scope : null;
+  const proofChain = computeProofChain(state);
+  const hasExports =
+    (state?.exports && typeof state.exports === 'object') ||
+    (state?.exportPaths && typeof state.exportPaths === 'object');
+
   if (color) {
     const styled = [];
     styled.push(paint('1;38;5;51', 'REVENANT // OPERATIONS'));
     styled.push(paint('38;5;245', 'Authorized assessment console'));
+    if (scope) {
+      for (const line of renderScopeLines(scope, state?.authorizationNote)) {
+        styled.push(paint('1;38;5;220', line));
+      }
+    }
     styled.push('');
 
     const opLines = [
@@ -1228,6 +1440,14 @@ export function renderDashboard(stateOrOptions, options = {}) {
       `${paint('1;38;5;81', 'Elapsed')} : ${formatElapsed(elapsedMs)}`,
       `${paint('1;38;5;81', 'PID    ')} : ${pid}`
     ];
+    if (scope) {
+      opLines.push(
+        `${paint('1;38;5;81', 'Engage.')} : ${scope.engagement ?? '-'}`
+      );
+      opLines.push(
+        `${paint('1;38;5;81', 'Authz  ')} : ${state?.authorizationNote ?? scope.authorizationNote ?? '-'}`
+      );
+    }
     const graphStats = formatGraphStats(state?.graph);
     if (graphStats !== '') {
       opLines.push(`${paint('1;38;5;81', 'Graph  ')} : ${graphStats}`);
@@ -1288,6 +1508,31 @@ export function renderDashboard(stateOrOptions, options = {}) {
     );
     styled.push('');
 
+    if (proofChain.length > 0) {
+      const proofLines = [
+        paintText(UI.green, `Verified facts: ${proofChain.length} / ${proofChain.length} reproduced`, true),
+        ...renderProofChain(state, { color: true, width })
+      ];
+      styled.push(
+        ...renderRoundedBox('PROOF CHAIN (strict two-run)', proofLines, {
+          color: true,
+          minContentWidth: Math.max(40, Math.min(96, width - 4))
+        })
+      );
+      styled.push('');
+    }
+
+    if (hasExports) {
+      styled.push(
+        ...renderRoundedBox(
+          'EVIDENCE EXPORTS',
+          renderEvidenceExports(state, { color: true, width }),
+          { color: true, minContentWidth: Math.max(30, Math.min(72, width - 4)) }
+        )
+      );
+      styled.push('');
+    }
+
     const stepEntries = state?.steps && typeof state.steps === 'object'
       ? Object.entries(state.steps)
       : [];
@@ -1311,6 +1556,11 @@ export function renderDashboard(stateOrOptions, options = {}) {
   const lines = [];
   lines.push(paint('1;36', 'Revenant Management Dashboard'));
   lines.push('==============================');
+  if (scope) {
+    for (const line of renderScopeLines(scope, state?.authorizationNote)) {
+      lines.push(line);
+    }
+  }
   lines.push('');
   lines.push(paint('1', 'Operation'));
   lines.push('---------');
@@ -1353,6 +1603,21 @@ export function renderDashboard(stateOrOptions, options = {}) {
   lines.push('---------------');
   lines.push(...formatFindingsDetail(findings, { color: false, width }));
   lines.push('');
+
+  if (proofChain.length > 0) {
+    lines.push(paint('1', 'Proof chain'));
+    lines.push('-----------');
+    lines.push(`Verified facts: ${proofChain.length} / ${proofChain.length} reproduced`);
+    lines.push(...renderProofChain(state, { color: false, width }));
+    lines.push('');
+  }
+
+  if (hasExports) {
+    lines.push(paint('1', 'Evidence exports'));
+    lines.push('----------------');
+    lines.push(...renderEvidenceExports(state, { color: false, width }));
+    lines.push('');
+  }
 
   lines.push(paint('1', 'Recent findings'));
   lines.push('---------------');

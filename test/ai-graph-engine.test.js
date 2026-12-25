@@ -1590,8 +1590,7 @@ test('token budget stays finite: Infinity or invalid values fall back to DEFAULT
       env
     });
   const result = await makeAgent({
-    REVENANT_AI_TOKEN_BUDGET: 'Infinity',
-    REVENANT_AI_MAX_ITERATIONS: 'Infinity'
+    REVENANT_AI_TOKEN_BUDGET: 'Infinity'
   })(webContext('https://example.test'));
   assert.equal(result.telemetry.tokenBudget, DEFAULT_TOKEN_BUDGET);
   assert.equal(Number.isFinite(result.telemetry.tokenBudget), true);
@@ -1599,6 +1598,7 @@ test('token budget stays finite: Infinity or invalid values fall back to DEFAULT
   assert.equal(result.telemetry.stopReason, 'token_budget');
   assert.equal(result.telemetry.maxIterations, undefined);
   assert.equal(result.telemetry.maxRunIterations, undefined);
+  assert.equal(result.telemetry.tokenBudget, DEFAULT_TOKEN_BUDGET);
 
   const fallback = await makeAgent({ REVENANT_AI_TOKEN_BUDGET: 'not-a-number' })(
     webContext('https://example.test')

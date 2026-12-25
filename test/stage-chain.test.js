@@ -193,9 +193,190 @@ test('engine enforces the hardcoded stage chain: recon -> auth, doors tagged to 
   }
 });
 
-function fake({ verify, complete, prove, server, usage }) {
+test('dead ends never skip a stage: recon -> auth -> exploit -> authz -> proof rotate doors without stopping', async () => {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const stagesSeen = [];
+    const doorsByStage = new Map();
+    let calls = 0;
+    const usage = { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 };
+    const fetchImpl = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const userMessage = [...body.messages].reverse().find((m) => m.role === 'user');
+      const context = JSON.parse(userMessage.content);
+      calls += 1;
+      stagesSeen.push(context.activeStage);
+      if (context.currentIntent?.createdBy === 'engine-door') {
+        const list = doorsByStage.get(context.activeStage) ?? [];
+        list.push(context.currentIntent.title);
+        doorsByStage.set(context.activeStage, list);
+      }
+      // Always complete the intent without verifying anything; the engine must
+      // keep rotating stage doors (never stop on a dead end). The token budget
+      // ends the run once several stages have been exercised.
+      return fake({ complete: `Tried ${context.activeStage}.`, usage });
+    };
+    const bounded = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      tokenBudget: 3000,
+      reconSeed: false,
+      webChecks: false,
+      authDiff: false,
+      listKaliAdaptersImpl: async () => [],
+      env: {}
+    });
+    const result = await bounded({
+      target: { url: `${base}/`, origin: base },
+      step: { id: 'report', title: 'Report', description: 'Report.' },
+      prerequisites: []
+    });
+    assert.equal(result.telemetry.stopReason, 'token_budget');
+    const visited = result.telemetry.stageHistory.map((entry) => entry.stage);
+    // Must visit stages strictly in order, one step at a time, never skipping.
+    for (let i = 1; i < visited.length; i += 1) {
+      assert.equal(stageIndex(visited[i]), stageIndex(visited[i - 1]) + 1);
+    }
+    assert.ok(visited.length >= 2, 'must progress past recon when recon intents close');
+    assert.equal(result.telemetry.activeStage, visited.at(-1));
+    assert.ok(stagesSeen.length >= 2);
+    // Every engine-door intent is tagged with the active stage when created
+    // and the first doors are per-stage playbook doors.
+    const doorIntents = result.graph.intents.filter(
+      (intent) => intent.createdBy === 'engine-door'
+    );
+    assert.ok(doorIntents.length >= 1);
+    for (const intent of doorIntents) {
+      assert.ok(STAGE_ORDER.includes(intent.stage));
+      assert.match(intent.direction, /If the path is permanently closed, look for another door/);
+    }
+    const authDoors = doorIntents.filter((intent) => intent.stage === 'auth');
+    assert.ok(authDoors.length >= 1, 'auth dead-end creates auth doors');
+    for (const intent of authDoors) {
+      assert.match(intent.rationale, /auth-/);
+    }
+    // The engine advances one stage at a time without skipping.
+    assert.equal(result.telemetry.stageHistory[0].stage, 'recon');
+    assert.equal(result.telemetry.activeStage, result.telemetry.stageHistory.at(-1).stage);
+  } finally {
+    await server.close();
+  }
+});
+
+test('ligolo tool is available to workers and tracked children are cleaned up when the run stops', async () => {
+  const spawned = [];
+  const killed = [];
+  const alive = new Set();
+  let nextPid = 7000;
+  const spawnImpl = (binary, argv, options) => {
+    const pid = nextPid;
+    nextPid += 1;
+    alive.add(pid);
+    spawned.push({ binary, argv, options, pid });
+    return { pid, unref() {}, on() {} };
+  };
+  const previousKill = process.kill;
+  process.kill = (pid, signal) => {
+    if (signal === 0) {
+      if (alive.has(pid)) return true;
+      const error = new Error('not alive');
+      error.code = 'ESRCH';
+      throw error;
+    }
+    killed.push({ pid, signal });
+    alive.delete(pid);
+    return true;
+  };
+  try {
+    let calls = 0;
+    const abort = new AbortController();
+    const usage = { prompt_tokens: 20, completion_tokens: 20, total_tokens: 40 };
+    const fetchImpl = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return fake({
+          complete: null,
+          usage,
+          toolCalls: [
+            {
+              id: 'call_ligolo_start',
+              type: 'function',
+              function: {
+                name: 'ligolo',
+                arguments: JSON.stringify({ action: 'start_proxy', addr: '127.0.0.1:11601' })
+              }
+            },
+            {
+              id: 'call_ligolo_cmd',
+              type: 'function',
+              function: {
+                name: 'ligolo',
+                arguments: JSON.stringify({ action: 'command', addr: '203.0.113.5:11601' })
+              }
+            }
+          ]
+        });
+      }
+      // The tool work is done; stop the run after the second model turn.
+      abort.abort();
+      return fake({ complete: 'ligolo started.', usage });
+    };
+    const agent = createAiEngine({
+      apiKey: 'test-key-not-real',
+      fetchImpl,
+      workers: 1,
+      tokenBudget: 100000,
+      reconSeed: false,
+      webChecks: false,
+      authDiff: false,
+      listKaliAdaptersImpl: async () => [],
+      spawnImpl,
+      signal: abort.signal,
+      env: {}
+    });
+    const result = await agent({
+      target: { url: 'https://example.test/', origin: 'https://example.test' },
+      step: { id: 'report', title: 'Report', description: 'Report.' },
+      prerequisites: []
+    });
+    assert.equal(result.telemetry.stopReason, 'stopped_by_operator');
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].binary, 'ligolo-ng');
+    assert.deepEqual(spawned[0].argv, [
+      'proxy',
+      '-daemon',
+      '-nobanner',
+      '-selfcert',
+      '-laddr',
+      '127.0.0.1:11601'
+    ]);
+    assert.equal(spawned[0].options.detached, true);
+    const toolResults = result.aiTrace.filter(
+      (entry) => entry.type === 'tool_result' && entry.name === 'ligolo'
+    );
+    assert.equal(toolResults.length, 2);
+    assert.equal(toolResults[0].status, 'ok');
+    assert.ok(result.goalProof === undefined);
+    // Cleanup on run stop killed the tracked proxy.
+    assert.ok(killed.some((entry) => entry.pid === spawned[0].pid && entry.signal === 'SIGTERM'));
+  } finally {
+    process.kill = previousKill;
+  }
+});
+
+function fake({ verify, complete, prove, server, usage, toolCalls: explicitToolCalls }) {
   let toolCalls;
-  if (verify) {
+  if (explicitToolCalls) {
+    toolCalls = explicitToolCalls;
+  } else if (verify) {
     toolCalls = [
       {
         id: 'call_verify',
